@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
+.env
+*.key
+
+# Large/generated artifacts
+data/
+traces/
+checkpoints/
+*.gguf
+*.safetensors
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
