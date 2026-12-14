@@ -21,3 +21,6 @@ checkpoints/
 .vscode/
 .idea/
 .DS_Store
+
+# Local notes (not tracked)
+/docs/
