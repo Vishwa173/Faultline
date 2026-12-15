@@ -24,3 +24,6 @@ checkpoints/
 
 # Local notes (not tracked)
 /docs/
+
+# Local experiments (not tracked)
+/examples/
