@@ -37,6 +37,9 @@ class ModelResponse:
     content: str | None
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    reasoning: str | None = None
+    """Hidden reasoning ("thinking"), if the model produced any. Recorded in traces but not
+    sent back to the model."""
 
 
 class ModelBackend(Protocol):

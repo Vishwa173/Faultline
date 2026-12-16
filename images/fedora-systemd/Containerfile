@@ -1,0 +1,22 @@
+# A Fedora host with systemd as PID 1 and one small web service, used as a target to break and
+# diagnose. Build:  podman build -t faultline-fedora-systemd images/fedora-systemd
+FROM registry.fedoraproject.org/fedora:45
+
+# Tools the agent's allowlist expects to find, plus Python for the demo service.
+RUN dnf -y install --setopt=install_weak_deps=False \
+        systemd procps-ng iproute util-linux lsof iputils python3 \
+    && dnf clean all
+
+RUN useradd --system --no-create-home --shell /sbin/nologin webapp \
+    && install -d -o webapp -g webapp /var/lib/webapp
+
+COPY webapp.py /opt/webapp/webapp.py
+COPY webapp.conf /etc/webapp/webapp.conf
+COPY webapp.service /etc/systemd/system/webapp.service
+# logind cannot run in a container; masking it keeps the baseline free of unrelated failures.
+RUN systemctl enable webapp.service \
+    && systemctl mask systemd-logind.service systemd-logind-varlink.socket
+
+# systemd expects this signal for a clean shutdown.
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

@@ -3,11 +3,15 @@
 import json
 from typing import Any
 
+import pytest
+
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends import ModelResponse, ToolCall, Usage
 from faultline.backends.openai_compat import parse_arguments
 from faultline.executors import ExecResult
+from faultline.prompts import load_prompt
 from faultline.tools import default_tools
+from faultline.tracing import Tracer, read_trace
 
 
 def call(name: str, args: Any, call_id: str = "c1") -> ToolCall:
@@ -162,3 +166,44 @@ def test_parse_arguments():
     assert parse_arguments("") == ({}, None)
     assert parse_arguments("[1]")[0] is None
     assert parse_arguments("{bad")[0] is None
+
+
+def test_context_budget_forces_final_answer_before_the_window_overflows():
+    backend = ScriptedBackend(tool_turn(status_call(), tokens=995), answer("best guess"))
+    result = run(backend, AgentConfig(max_context_tokens=1000))
+    assert (result.stop_reason, result.steps, result.answer) == ("context_budget", 1, "best guess")
+
+
+def test_trace_records_the_whole_run(tmp_path):
+    path = tmp_path / "run.jsonl"
+    backend = ScriptedBackend(tool_turn(status_call("abc")), answer("done"))
+    with Tracer(path) as tracer:
+        result = run_agent("sshd is down", backend, default_tools(), FakeExecutor(), None, tracer)
+
+    events = read_trace(path)
+    assert [e["event"] for e in events] == [
+        "run_start",
+        "model_call",
+        "tool_call",
+        "model_call",
+        "run_end",
+    ]
+    assert {e["run_id"] for e in events} == {result.run_id}
+    start, _, tool, _, end = events
+    assert start["config"]["prompt_id"] == "system_v1"
+    assert start["model"] == "scripted"
+    assert tool["arguments"] == {"command": "systemctl status sshd", "reason": "r"}
+    assert tool["ok"] is True
+    assert end["stop_reason"] == "final"
+    assert end["messages"] == result.messages
+
+
+def test_system_prompt_comes_from_the_versioned_file():
+    result = run(ScriptedBackend(answer()))
+    assert result.messages[0] == {"role": "system", "content": load_prompt("system_v1")}
+
+
+@pytest.mark.parametrize("prompt_id", ["system_v999", "../pyproject", ""])
+def test_unknown_prompt_is_rejected(prompt_id):
+    with pytest.raises(ValueError):
+        load_prompt(prompt_id)

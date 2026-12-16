@@ -1,0 +1,12 @@
+[Unit]
+Description=Demo web application
+After=network.target
+
+[Service]
+User=webapp
+ExecStart=/usr/bin/python3 /opt/webapp/webapp.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

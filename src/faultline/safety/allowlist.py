@@ -147,14 +147,29 @@ def _denied_flag(program: str, arg: str, denied: set[str]) -> str | None:
     return next((f"-{ch}" for ch in arg[1:] if f"-{ch}" in denied), None)
 
 
+def _is_allowed(command: str) -> bool:
+    try:
+        validate(command)
+    except UnsafeCommand:
+        return False
+    return True
+
+
 def validate(command: str) -> list[str]:
     """Return the argv for an allowed command, or raise ``UnsafeCommand``."""
     if bad := FORBIDDEN_CHARS.intersection(command):
         shown = "".join(sorted(repr(c)[1:-1] for c in bad))
-        raise UnsafeCommand(
-            f"shell syntax is not supported (found {shown}). Run one plain command per call; "
-            "pipes, redirects, variables and command substitution are not available."
+        message = (
+            f"shell syntax is not supported (found {shown}). Commands run without a shell, "
+            "so pipes, redirects, '&&', variables and command substitution never work."
         )
+        if "|" in bad and _is_allowed(first := command.split("|", 1)[0].strip()):
+            # Models reach for pipes out of habit; naming the exact alternative stops retries.
+            message += (
+                f" Run '{first}' on its own, or narrow it with its own options "
+                "(e.g. journalctl -g PATTERN, findmnt /PATH, systemctl status UNIT)."
+            )
+        raise UnsafeCommand(message)
     try:
         argv = shlex.split(command)
     except ValueError as e:

@@ -35,9 +35,12 @@ class OpenAICompatBackend:
         api_key: str = "ollama",  # Ollama ignores the key, but the client requires one.
         temperature: float = 0.0,
         timeout: float = 300.0,
+        reasoning_effort: str | None = None,
     ):
         self.model = model
         self.temperature = temperature
+        # None keeps the server's default; "none" turns thinking off on Ollama.
+        self.reasoning_effort = reasoning_effort
         self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
     def complete(
@@ -46,6 +49,8 @@ class OpenAICompatBackend:
         kwargs: dict[str, Any] = {}
         if tools:
             kwargs["tools"] = tools
+        if self.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self.reasoning_effort
         response = self.client.chat.completions.create(
             model=self.model, messages=messages, temperature=self.temperature, **kwargs
         )
@@ -68,4 +73,9 @@ class OpenAICompatBackend:
         usage = Usage()
         if response.usage:
             usage = Usage(response.usage.prompt_tokens, response.usage.completion_tokens)
-        return ModelResponse(content=message.content, tool_calls=calls, usage=usage)
+        # Servers return reasoning under different non-standard names.
+        extra = message.model_extra or {}
+        reasoning = extra.get("reasoning") or extra.get("reasoning_content") or None
+        return ModelResponse(
+            content=message.content, tool_calls=calls, usage=usage, reasoning=reasoning
+        )

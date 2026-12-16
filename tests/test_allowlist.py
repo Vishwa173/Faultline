@@ -102,6 +102,18 @@ def test_rejected(cmd):
         validate(cmd)
 
 
+def test_pipe_rejection_names_the_command_to_run_alone():
+    with pytest.raises(UnsafeCommand, match="Run 'findmnt -rn' on its own"):
+        validate("findmnt -rn | grep /home")
+
+
+@pytest.mark.parametrize("cmd", ["ls $(id) | head", "mount | grep /home", "| head"])
+def test_pipe_hint_only_suggests_allowed_commands(cmd):
+    with pytest.raises(UnsafeCommand) as info:
+        validate(cmd)
+    assert "on its own" not in str(info.value)
+
+
 def test_rejection_message_lists_alternatives():
     with pytest.raises(UnsafeCommand, match="systemctl status"):
         validate("systemctl restart sshd")
