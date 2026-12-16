@@ -12,7 +12,7 @@ from rich.text import Text
 
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends.openai_compat import OLLAMA_URL, OpenAICompatBackend
-from faultline.executors import Executor
+from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
 from faultline.executors.podman import PodmanExecutor
 from faultline.prompts import DEFAULT_PROMPT_ID
@@ -71,6 +71,9 @@ def diagnose(
     container: Annotated[
         str | None, typer.Option(help="Diagnose this running Podman container, not the host.")
     ] = None,
+    as_user: Annotated[
+        str, typer.Option(help="User that runs the agent's commands in the container.")
+    ] = "faultline",
     trace_dir: Annotated[Path, typer.Option(help="Where to write JSONL traces.")] = Path("traces"),
     trace: Annotated[bool, typer.Option(help="Write a JSONL trace.")] = True,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only the answer.")] = False,
@@ -82,7 +85,15 @@ def diagnose(
         api_key=os.environ.get("FAULTLINE_API_KEY", "ollama"),
         reasoning_effort=None if think else "none",
     )
-    executor: Executor = PodmanExecutor(container) if container else LocalExecutor()
+    executor: Executor = LocalExecutor()
+    if container:
+        podman = PodmanExecutor(container, user=as_user)
+        try:
+            podman.check()
+        except ExecutorError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(1) from None
+        executor = podman
     cfg = AgentConfig(max_steps=max_steps, max_context_tokens=max_context_tokens, prompt_id=prompt)
     listener = None if quiet else _show_event
     tracer = Tracer.to_dir(trace_dir, listener) if trace else Tracer(listener=listener)

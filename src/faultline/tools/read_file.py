@@ -1,7 +1,6 @@
 from pydantic import Field
 
 from faultline.executors import Executor
-from faultline.safety.limits import truncate
 from faultline.safety.paths import ALLOWED_ROOTS, check_readable
 from faultline.tools import Tool, ToolArgs, ToolError
 
@@ -56,4 +55,4 @@ class ReadFile(Tool[ReadFileArgs]):
         body = "\n".join(f"{n:>{width}}| {lines[n - 1]}" for n in range(start, end + 1))
         total = f"{len(lines)}+ (first 2 MB only)" if partial else str(len(lines))
         shown = resolved if resolved == path else f"{path} -> {resolved}"
-        return truncate(f"{shown}: lines {start}-{end} of {total}\n{body}")
+        return f"{shown}: lines {start}-{end} of {total}\n{body}"

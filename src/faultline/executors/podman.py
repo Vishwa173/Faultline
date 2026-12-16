@@ -1,6 +1,6 @@
 """Executor that runs commands and reads files inside a running Podman container."""
 
-from faultline.executors import ExecResult
+from faultline.executors import ExecResult, ExecutorError
 from faultline.executors.local import SAFE_ENV, LocalExecutor
 
 # Extra seconds the host waits beyond the in-container timeout before killing the client.
@@ -8,10 +8,30 @@ _CLIENT_GRACE_S = 5.0
 
 
 class PodmanExecutor:
-    def __init__(self, container: str, podman: str = "podman"):
+    def __init__(self, container: str, user: str | None = None, podman: str = "podman"):
         self.container = container
+        # None runs as the container's default user (usually root). An unprivileged user is
+        # preferred: least privilege holds even if a command slips past the allowlist.
+        self.user = user
         self.podman = podman
         self._host = LocalExecutor()
+
+    def check(self) -> None:
+        """Raise ``ExecutorError`` unless the container is running and the user can run commands."""
+        state = self._host.run(
+            [self.podman, "container", "inspect", "--format", "{{.State.Running}}", self.container],
+            timeout=15,
+        )
+        if state.returncode != 0:
+            detail = state.stderr.strip() or f"exit code {state.returncode}"
+            raise ExecutorError(f"cannot find container {self.container!r}: {detail}")
+        if state.stdout.strip() != "true":
+            raise ExecutorError(f"container {self.container!r} is not running")
+        probe = self._exec(["true"], timeout=10)
+        if probe.returncode != 0:
+            who = f"as user {self.user!r} " if self.user else ""
+            detail = probe.stderr.strip() or f"exit code {probe.returncode}"
+            raise ExecutorError(f"cannot run commands {who}in {self.container!r}: {detail}")
 
     def _exec(self, argv: list[str], timeout: float) -> ExecResult:
         env_flags = [
@@ -21,8 +41,9 @@ class PodmanExecutor:
         # container, so the time limit is enforced in the container by timeout(1).
         # timeout(1) exits with 124 when the limit was hit, or 137 if KILL was needed.
         inner = ["timeout", "--kill-after=1", f"{timeout:g}", *argv]
+        user_flags = ["--user", self.user] if self.user else []
         result = self._host.run(
-            [self.podman, "exec", *env_flags, self.container, *inner],
+            [self.podman, "exec", *user_flags, *env_flags, self.container, *inner],
             timeout=timeout + _CLIENT_GRACE_S,
         )
         if result.returncode in (124, 137):

@@ -5,6 +5,7 @@ This source appears in tracebacks the agent reads, so it must contain no hints a
 
 import configparser
 import http.server
+import os
 import sys
 
 config = configparser.ConfigParser()
@@ -13,8 +14,10 @@ if not config.read("/etc/webapp/webapp.conf"):
 port = config.getint("server", "port")
 data_dir = config.get("server", "data_dir")
 
-with open(f"{data_dir}/started", "w") as f:
-    f.write("ok\n")
+marker = os.path.join(data_dir, "started")
+with open(marker + ".tmp", "w") as f:
+    f.write(f"{os.getpid()}\n")
+os.replace(marker + ".tmp", marker)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

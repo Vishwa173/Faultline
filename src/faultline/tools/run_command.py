@@ -2,7 +2,7 @@ from pydantic import Field
 
 from faultline.executors import Executor
 from faultline.safety.allowlist import validate
-from faultline.safety.limits import DEFAULT_TIMEOUT_S, truncate
+from faultline.safety.limits import DEFAULT_TIMEOUT_S
 from faultline.tools import Tool, ToolArgs
 
 
@@ -42,4 +42,4 @@ class RunCommand(Tool[RunCommandArgs]):
             parts.append(f"[timed out after {DEFAULT_TIMEOUT_S:.0f}s; output may be partial]")
         elif result.returncode != 0:
             parts.append(f"[exit code {result.returncode}]")
-        return truncate("\n".join(parts) or f"(no output, exit code {result.returncode})")
+        return "\n".join(parts) or f"(no output, exit code {result.returncode})"

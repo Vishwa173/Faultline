@@ -2,7 +2,7 @@
 
 import pytest
 
-from faultline.executors import ExecResult
+from faultline.executors import ExecResult, ExecutorError
 from faultline.executors.podman import PodmanExecutor
 
 
@@ -75,3 +75,36 @@ def test_realpath_resolves_in_the_container():
         "--",
         "/etc/../etc/shadow",
     ]
+
+
+def test_commands_run_as_the_configured_user():
+    ex, host = executor(ExecResult("", "", 0))
+    ex.user = "faultline"
+    ex.run(["id"], 5)
+    argv = host.calls[0][0]
+    assert argv[argv.index("--user") + 1] == "faultline"
+    assert argv.index("--user") < argv.index("box")
+
+
+@pytest.mark.parametrize(
+    ("results", "message"),
+    [
+        ([ExecResult("", "Error: no such container box", 125)], "cannot find container"),
+        ([ExecResult("false\n", "", 0)], "is not running"),
+        (
+            [ExecResult("true\n", "", 0), ExecResult("", "unable to find user faultline", 126)],
+            "cannot run commands as user 'faultline'",
+        ),
+    ],
+)
+def test_check_reports_unusable_targets(results, message):
+    ex, _ = executor(*results)
+    ex.user = "faultline"
+    with pytest.raises(ExecutorError, match=message):
+        ex.check()
+
+
+def test_check_passes_for_a_running_container():
+    ex, host = executor(ExecResult("true\n", "", 0), ExecResult("", "", 0))
+    ex.check()
+    assert host.calls[0][0][:3] == ["podman", "container", "inspect"]

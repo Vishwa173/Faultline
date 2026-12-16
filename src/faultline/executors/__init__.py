@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
+class ExecutorError(Exception):
+    """The execution target is unusable (e.g. the container does not exist)."""
+
+
 @dataclass
 class ExecResult:
     stdout: str

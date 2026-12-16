@@ -2,13 +2,18 @@
 # diagnose. Build:  podman build -t faultline-fedora-systemd images/fedora-systemd
 FROM registry.fedoraproject.org/fedora:45
 
-# Tools the agent's allowlist expects to find, plus Python for the demo service.
+# Tools the agent's allowlist expects to find, Python for the demo service, and D-Bus, which
+# systemctl needs to answer queries from users other than root.
 RUN dnf -y install --setopt=install_weak_deps=False \
-        systemd procps-ng iproute util-linux lsof iputils python3 \
+        systemd dbus-broker procps-ng iproute util-linux lsof iputils python3 \
     && dnf clean all
 
 RUN useradd --system --no-create-home --shell /sbin/nologin webapp \
     && install -d -o webapp -g webapp /var/lib/webapp
+
+# The agent's commands run as this unprivileged user (least privilege). Membership of
+# systemd-journal grants read access to all logs without root.
+RUN useradd --system --no-create-home --shell /sbin/nologin --groups systemd-journal faultline
 
 COPY webapp.py /opt/webapp/webapp.py
 COPY webapp.conf /etc/webapp/webapp.conf

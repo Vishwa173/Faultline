@@ -8,7 +8,9 @@ from faultline.backends import ModelBackend, ModelResponse, ToolCall, Usage
 from faultline.executors import Executor
 from faultline.prompts import DEFAULT_PROMPT_ID, load_prompt
 from faultline.safety.allowlist import UnsafeCommand
+from faultline.safety.limits import prepare_output
 from faultline.safety.paths import PathDenied
+from faultline.safety.redact import redact
 from faultline.tools import Tool, ToolError
 from faultline.tracing import Tracer
 
@@ -45,6 +47,7 @@ class RunResult:
     usage: Usage = field(default_factory=Usage)
     tool_calls: int = 0
     tool_errors: int = 0
+    redactions: int = 0  # secrets removed from tool output before the model saw it
     run_id: str | None = None
 
 
@@ -62,17 +65,23 @@ def _assistant_message(resp: ModelResponse) -> dict[str, Any]:
     return message
 
 
-def _execute(call: ToolCall, tools: dict[str, Tool], executor: Executor) -> tuple[str, bool]:
-    """Run one tool call. Returns (output, ok); errors are reported to the model, not raised."""
+def _execute(call: ToolCall, tools: dict[str, Tool], executor: Executor) -> tuple[str, bool, int]:
+    """Run one tool call. Returns (output, ok, redactions).
+
+    Errors are reported to the model, not raised. Every output, errors included, is redacted
+    before it is limited, so that truncation can never split a secret from its marker.
+    """
     tool = tools.get(call.name)
     try:
         if tool is None:
             raise ToolError(f"unknown tool {call.name!r}. Available tools: {', '.join(tools)}")
         if call.arguments is None:
             raise ToolError(call.parse_error or "invalid arguments")
-        return tool.run(call.arguments, executor), True
+        output, ok = tool.run(call.arguments, executor), True
     except (ToolError, UnsafeCommand, PathDenied) as e:
-        return f"ERROR: {e}", False
+        output, ok = f"ERROR: {e}", False
+    output, redactions = redact(output)
+    return prepare_output(output), ok, redactions
 
 
 def run_agent(
@@ -136,6 +145,7 @@ def run_agent(
             steps=result.steps,
             tool_calls=result.tool_calls,
             tool_errors=result.tool_errors,
+            redactions=result.redactions,
             prompt_tokens=result.usage.prompt_tokens,
             completion_tokens=result.usage.completion_tokens,
             duration_s=round(time.monotonic() - started, 3),
@@ -147,43 +157,70 @@ def run_agent(
         messages.append({"role": "user", "content": FORCE_FINAL_PROMPT})
         return finish(reason, complete(None).content)
 
-    for step in range(1, cfg.max_steps + 1):
-        result.steps = step
-        resp = complete(schemas)
-        if not resp.tool_calls:
-            return finish("final", resp.content)
+    def loop() -> RunResult:
+        nonlocal invalid_streak
+        for step in range(1, cfg.max_steps + 1):
+            result.steps = step
+            resp = complete(schemas)
+            if not resp.tool_calls:
+                return finish("final", resp.content)
 
-        # Several calls in one turn are allowed: every tool is read-only.
-        new_chars = 0
-        for call in resp.tool_calls:
-            call_started = time.monotonic()
-            output, ok = _execute(call, tools, executor)
-            result.tool_calls += 1
-            if ok:
-                invalid_streak = 0
-            else:
-                invalid_streak += 1
-                result.tool_errors += 1
-            new_chars += len(output)
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
-            tracer.emit(
-                "tool_call",
-                step=step,
-                call_id=call.id,
-                name=call.name,
-                arguments=call.arguments if call.arguments is not None else call.raw_arguments,
-                ok=ok,
-                latency_s=round(time.monotonic() - call_started, 3),
-                output=output,
-            )
+            # Several calls in one turn are allowed: every tool is read-only.
+            new_chars = 0
+            for call in resp.tool_calls:
+                call_started = time.monotonic()
+                output, ok, redactions = _execute(call, tools, executor)
+                result.tool_calls += 1
+                result.redactions += redactions
+                if ok:
+                    invalid_streak = 0
+                else:
+                    invalid_streak += 1
+                    result.tool_errors += 1
+                new_chars += len(output)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+                tracer.emit(
+                    "tool_call",
+                    step=step,
+                    call_id=call.id,
+                    name=call.name,
+                    arguments=call.arguments if call.arguments is not None else call.raw_arguments,
+                    ok=ok,
+                    latency_s=round(time.monotonic() - call_started, 3),
+                    redactions=redactions,
+                    output=output,
+                )
 
-        if invalid_streak >= cfg.max_invalid_calls:
-            return finish("invalid_calls", None)
-        if result.usage.total > cfg.max_total_tokens:
-            return force_final("token_budget")
-        # The next call's prompt is this call's prompt and reply plus the new tool output.
-        next_prompt = resp.usage.total + new_chars // _CHARS_PER_TOKEN
-        if next_prompt > cfg.max_context_tokens:
-            return force_final("context_budget")
+            if invalid_streak >= cfg.max_invalid_calls:
+                return finish("invalid_calls", None)
+            if result.usage.total > cfg.max_total_tokens:
+                return force_final("token_budget")
+            # The next call's prompt is this call's prompt and reply plus the new tool output.
+            next_prompt = resp.usage.total + new_chars // _CHARS_PER_TOKEN
+            if next_prompt > cfg.max_context_tokens:
+                return force_final("context_budget")
 
-    return force_final("step_budget")
+        return force_final("step_budget")
+
+    try:
+        return loop()
+    except BaseException as e:
+        # Ctrl+C or a crash: end the trace before the exception propagates, so every trace
+        # has a run_end event.
+        reason = "interrupted" if isinstance(e, KeyboardInterrupt) else "error"
+        result.stop_reason = reason
+        tracer.emit(
+            "run_end",
+            stop_reason=reason,
+            error=repr(e),
+            answer=None,
+            steps=result.steps,
+            tool_calls=result.tool_calls,
+            tool_errors=result.tool_errors,
+            redactions=result.redactions,
+            prompt_tokens=result.usage.prompt_tokens,
+            completion_tokens=result.usage.completion_tokens,
+            duration_s=round(time.monotonic() - started, 3),
+            messages=messages,
+        )
+        raise
