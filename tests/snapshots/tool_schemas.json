@@ -1,0 +1,61 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "run_command",
+      "description": "Run one read-only diagnostic command on the machine and return its output. Use it to inspect services (systemctl status/show/cat), logs (journalctl -u UNIT -n 50 --no-pager), disks (df -h, findmnt, lsblk), processes (ps), sockets (ss -tlnp), networking (ip addr show) and permissions (stat, ls -l, namei -l). Only allowlisted read-only commands are permitted. Commands run without a shell, so pipes, redirects, '&&', variables and wildcards do not work: use the command's own options instead (for example journalctl -g PATTERN rather than grep). Long output is cut in the middle; commands time out after 10 seconds.",
+      "parameters": {
+        "properties": {
+          "command": {
+            "description": "The command line, e.g. 'systemctl status nginx --no-pager'.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "reason": {
+            "description": "One sentence: what you expect this command to show and why.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "reason"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "read_file",
+      "description": "Read a text file and return it with line numbers, so evidence can cite path:line. Use it for configuration (unit files, /etc/fstab, /etc/resolv.conf), log files under /var/log and kernel state under /proc and /sys. Readable directories: /etc, /var/log, /proc, /sys, /usr/lib/systemd, /run/systemd, /opt, /home/*/.config. Files that may hold secrets (private keys, /etc/shadow, .env) are refused. Returns at most 500 lines per call; use start_line to page through longer files.",
+      "parameters": {
+        "properties": {
+          "path": {
+            "description": "Absolute path, e.g. '/etc/fstab'.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "start_line": {
+            "default": 1,
+            "description": "First line to return, counting from 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_lines": {
+            "default": 200,
+            "description": "Lines to return, at most 500.",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    }
+  }
+]

@@ -1,12 +1,21 @@
-from typing import Any
+from pydantic import Field
 
 from faultline.executors import Executor
 from faultline.safety.allowlist import validate
 from faultline.safety.limits import DEFAULT_TIMEOUT_S, truncate
-from faultline.tools import Tool, get_str
+from faultline.tools import Tool, ToolArgs
 
 
-class RunCommand(Tool):
+class RunCommandArgs(ToolArgs):
+    command: str = Field(
+        min_length=1, description="The command line, e.g. 'systemctl status nginx --no-pager'."
+    )
+    reason: str = Field(
+        min_length=1, description="One sentence: what you expect this command to show and why."
+    )
+
+
+class RunCommand(Tool[RunCommandArgs]):
     name = "run_command"
     description = (
         "Run one read-only diagnostic command on the machine and return its output. "
@@ -18,23 +27,10 @@ class RunCommand(Tool):
         "options instead (for example journalctl -g PATTERN rather than grep). Long output is "
         f"cut in the middle; commands time out after {DEFAULT_TIMEOUT_S:.0f} seconds."
     )
-    parameters = {
-        "type": "object",
-        "properties": {
-            "command": {
-                "type": "string",
-                "description": "The command line, e.g. 'systemctl status nginx --no-pager'.",
-            },
-            "reason": {
-                "type": "string",
-                "description": "One sentence: what you expect this command to show and why.",
-            },
-        },
-        "required": ["command", "reason"],
-    }
+    Args = RunCommandArgs
 
-    def run(self, args: dict[str, Any], executor: Executor) -> str:
-        argv = validate(get_str(args, "command"))
+    def execute(self, args: RunCommandArgs, executor: Executor) -> str:
+        argv = validate(args.command)
         result = executor.run(argv, timeout=DEFAULT_TIMEOUT_S)
 
         parts = []

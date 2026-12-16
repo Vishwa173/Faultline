@@ -1,16 +1,24 @@
-from typing import Any
+from pydantic import Field
 
 from faultline.executors import Executor
 from faultline.safety.limits import truncate
 from faultline.safety.paths import ALLOWED_ROOTS, check_readable
-from faultline.tools import Tool, ToolError, get_int, get_str
+from faultline.tools import Tool, ToolArgs, ToolError
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 DEFAULT_LINES = 200
 MAX_LINES = 500
 
 
-class ReadFile(Tool):
+class ReadFileArgs(ToolArgs):
+    path: str = Field(min_length=1, description="Absolute path, e.g. '/etc/fstab'.")
+    start_line: int = Field(1, ge=1, description="First line to return, counting from 1.")
+    max_lines: int = Field(
+        DEFAULT_LINES, ge=1, le=MAX_LINES, description=f"Lines to return, at most {MAX_LINES}."
+    )
+
+
+class ReadFile(Tool[ReadFileArgs]):
     name = "read_file"
     description = (
         "Read a text file and return it with line numbers, so evidence can cite path:line. "
@@ -20,26 +28,10 @@ class ReadFile(Tool):
         f"(private keys, /etc/shadow, .env) are refused. Returns at most {MAX_LINES} lines per "
         "call; use start_line to page through longer files."
     )
-    parameters = {
-        "type": "object",
-        "properties": {
-            "path": {"type": "string", "description": "Absolute path, e.g. '/etc/fstab'."},
-            "start_line": {
-                "type": "integer",
-                "description": "First line to return, counting from 1. Default 1.",
-            },
-            "max_lines": {
-                "type": "integer",
-                "description": f"Lines to return, at most {MAX_LINES}. Default {DEFAULT_LINES}.",
-            },
-        },
-        "required": ["path"],
-    }
+    Args = ReadFileArgs
 
-    def run(self, args: dict[str, Any], executor: Executor) -> str:
-        path = get_str(args, "path")
-        start = get_int(args, "start_line", 1, 1, 10_000_000)
-        count = get_int(args, "max_lines", DEFAULT_LINES, 1, MAX_LINES)
+    def execute(self, args: ReadFileArgs, executor: Executor) -> str:
+        path, start, count = args.path, args.start_line, args.max_lines
 
         resolved = executor.realpath(path)
         check_readable(resolved)

@@ -84,9 +84,23 @@ def test_run_command_formats_output(result, expected):
     assert out.startswith(expected)
 
 
-def test_run_command_requires_command():
-    with pytest.raises(ToolError):
-        RunCommand().run({"reason": "r"}, CannedExecutor(ExecResult("", "", 0)))
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({"reason": "r"}, "invalid arguments: command: Field required"),
+        ({"command": "   ", "reason": "r"}, "command: String should have at least 1 character"),
+        ({"command": 5, "reason": "r"}, "command: Input should be a valid string"),
+    ],
+)
+def test_run_command_validates_arguments(args, message):
+    with pytest.raises(ToolError, match=message):
+        RunCommand().run(args, CannedExecutor(ExecResult("", "", 0)))
+
+
+def test_run_command_ignores_unknown_arguments_and_strips_whitespace():
+    executor = CannedExecutor(ExecResult("ok", "", 0))
+    args = {"command": "  df -h  ", "reason": "r", "verbose": True}
+    assert RunCommand().run(args, executor) == "ok"
 
 
 def test_run_command_real_executor():
@@ -170,7 +184,7 @@ def test_read_file_errors(root):
         read({"path": str(root / "missing")})
     with pytest.raises(ToolError, match="past the end"):
         read({"path": str(root / "two"), "start_line": 5})
-    with pytest.raises(ToolError, match="between"):
+    with pytest.raises(ToolError, match="max_lines: Input should be less than or equal to 500"):
         read({"path": str(root / "two"), "max_lines": 10_000})
     assert "empty file" in read({"path": str(root / "empty")})
 
