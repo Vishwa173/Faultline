@@ -1,0 +1,4 @@
+{
+  // Prose is written one paragraph per line, and table rows cannot be wrapped.
+  "MD013": false
+}

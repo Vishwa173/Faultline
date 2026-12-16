@@ -1,0 +1,4 @@
+# System prompts are model input: their exact text is versioned and must not be reformatted.
+src/faultline/prompts/
+.pytest_cache/
+.venv/
