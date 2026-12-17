@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "system_snapshot",
-      "description": "Overview of the machine in one call: uptime and load, failed systemd units, memory, disk usage, listening TCP sockets and the latest error-level journal entries. A good first call for most problems. Takes no arguments.",
+      "description": "Overview of the machine in one call: uptime and load, failed or restarting systemd units with their latest log lines, memory, disk usage, listening TCP sockets and the latest error-level journal entries. A good first call for most problems. Takes no arguments.",
       "parameters": {
         "properties": {},
         "type": "object"
