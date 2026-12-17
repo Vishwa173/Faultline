@@ -75,6 +75,7 @@ def _assistant_message(resp: ModelResponse) -> dict[str, Any]:
     if resp.tool_calls:
         message["tool_calls"] = [
             {
+                **c.extra,
                 "id": c.id,
                 "type": "function",
                 "function": {"name": c.name, "arguments": c.raw_arguments},

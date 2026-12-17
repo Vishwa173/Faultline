@@ -20,6 +20,10 @@ class ToolCall:
     arguments: dict[str, Any] | None
     """The parsed arguments, or None if ``raw_arguments`` is not a JSON object."""
     parse_error: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+    """Provider-specific fields of the call, such as Gemini's thought signature. They are
+    echoed back unchanged with the call, because some providers reject a conversation
+    without them."""
 
 
 @dataclass

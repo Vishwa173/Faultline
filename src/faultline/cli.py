@@ -1,6 +1,7 @@
 """Command-line interface: ``faultline diagnose "symptom"``."""
 
 import os
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +12,12 @@ from rich.panel import Panel
 from rich.text import Text
 
 from faultline.agent import AgentConfig, run_agent
+from faultline.backends.gemini import (
+    GEMINI_DEFAULT_MODEL,
+    GEMINI_KEY_ENV,
+    GEMINI_MAX_RETRIES,
+    GEMINI_URL,
+)
 from faultline.backends.openai_compat import OLLAMA_URL, OpenAICompatBackend
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
@@ -23,6 +30,45 @@ app = typer.Typer(add_completion=False, no_args_is_help=True)
 console = Console(stderr=True)
 
 PREVIEW_LINES = 8
+OLLAMA_DEFAULT_MODEL = "qwen3.5:4b"
+
+
+class Provider(StrEnum):
+    ollama = "ollama"
+    gemini = "gemini"
+
+
+def _make_backend(
+    provider: Provider,
+    model: str | None,
+    base_url: str | None,
+    think: bool | None,
+    min_interval: float,
+) -> OpenAICompatBackend:
+    if provider is Provider.gemini:
+        api_key = os.environ.get(GEMINI_KEY_ENV)
+        if not api_key:
+            console.print(f"[red]Set {GEMINI_KEY_ENV} to use Gemini.[/red]")
+            raise typer.Exit(1)
+        # Gemini 3 and later cannot turn reasoning off; "minimal" is the lowest level.
+        effort = {None: None, True: "high", False: "minimal"}[think]
+        return OpenAICompatBackend(
+            model or GEMINI_DEFAULT_MODEL,
+            base_url=base_url or GEMINI_URL,
+            api_key=api_key,
+            # Google advises the default temperature for Gemini 3 and later.
+            temperature=None,
+            reasoning_effort=effort,
+            max_retries=GEMINI_MAX_RETRIES,
+            min_interval_s=min_interval,
+        )
+    return OpenAICompatBackend(
+        model or OLLAMA_DEFAULT_MODEL,
+        base_url=base_url or OLLAMA_URL,
+        api_key=os.environ.get("FAULTLINE_API_KEY", "ollama"),
+        reasoning_effort=None if think else "none",
+        min_interval_s=min_interval,
+    )
 
 
 @app.callback()
@@ -67,14 +113,30 @@ def _show_event(event: Event) -> None:
 @app.command()
 def diagnose(
     symptom: Annotated[str, typer.Argument(help="What is wrong, in plain words.")],
-    model: Annotated[str, typer.Option(help="Model name on the server.")] = "qwen3.5:4b",
-    base_url: Annotated[str, typer.Option(help="OpenAI-compatible API URL.")] = OLLAMA_URL,
+    provider: Annotated[
+        Provider, typer.Option(help="Model provider: local Ollama, or Gemini (needs a key).")
+    ] = Provider.ollama,
+    model: Annotated[
+        str | None, typer.Option(help="Model name. Default: the provider's default model.")
+    ] = None,
+    base_url: Annotated[
+        str | None, typer.Option(help="OpenAI-compatible API URL. Default: the provider's.")
+    ] = None,
     max_steps: Annotated[int, typer.Option(min=1, help="Tool-call rounds.")] = 15,
     max_context_tokens: Annotated[
         int, typer.Option(min=1000, help="Per-call conversation limit; keep below the window.")
     ] = 12_000,
     prompt: Annotated[str, typer.Option(help="System prompt version.")] = DEFAULT_PROMPT_ID,
-    think: Annotated[bool, typer.Option(help="Let the model reason before each reply.")] = False,
+    think: Annotated[
+        bool | None,
+        typer.Option(
+            help="Reasoning before each reply. Default: off on Ollama, the model's default "
+            "on Gemini, which can only lower it."
+        ),
+    ] = None,
+    min_interval: Annotated[
+        float, typer.Option(min=0, help="Minimum seconds between model requests (rate limits).")
+    ] = 0.0,
     container: Annotated[
         str | None, typer.Option(help="Diagnose this running Podman container, not the host.")
     ] = None,
@@ -86,12 +148,7 @@ def diagnose(
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only the answer.")] = False,
 ) -> None:
     """Diagnose a problem on this machine, or in a container, with read-only tools."""
-    backend = OpenAICompatBackend(
-        model,
-        base_url=base_url,
-        api_key=os.environ.get("FAULTLINE_API_KEY", "ollama"),
-        reasoning_effort=None if think else "none",
-    )
+    backend = _make_backend(provider, model, base_url, think, min_interval)
     executor: Executor = LocalExecutor()
     if container:
         podman = PodmanExecutor(container, user=as_user)

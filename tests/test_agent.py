@@ -104,6 +104,18 @@ def test_a_valid_submission_ends_the_run():
     assert result.messages[-1] == {"role": "tool", "tool_call_id": "s1", "content": SUBMITTED}
 
 
+def test_provider_fields_are_echoed_with_the_call():
+    signed = status_call("abc")
+    signed.extra = {"extra_content": {"google": {"thought_signature": "c2ln"}}}
+    backend = ScriptedBackend(tool_turn(signed, status_call("def")), answer())
+    run(backend)
+
+    sent_calls = backend.requests[1]["messages"][-3]["tool_calls"]
+    assert sent_calls[0]["extra_content"] == {"google": {"thought_signature": "c2ln"}}
+    assert sent_calls[0]["id"] == "abc"
+    assert "extra_content" not in sent_calls[1]
+
+
 def test_tool_result_is_returned_and_loop_continues():
     executor = FakeExecutor()
     backend = ScriptedBackend(tool_turn(status_call("abc")), answer())
