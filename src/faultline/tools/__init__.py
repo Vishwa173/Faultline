@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from faultline.executors import Executor
+from faultline.executors import ExecResult, Executor
 
 
 class ToolError(Exception):
@@ -40,7 +40,25 @@ def _strip_titles(schema: Any) -> Any:
     return cleaned
 
 
-def _format_errors(error: ValidationError) -> str:
+def _inline_refs(schema: Any, defs: dict[str, Any] | None = None) -> Any:
+    """Replace ``$ref`` pointers with the definitions they name and drop ``$defs``.
+
+    Pydantic places nested models in ``$defs``; small models and some servers handle references
+    poorly, so the schema the model reads is fully expanded.
+    """
+    if defs is None and isinstance(schema, dict):
+        defs = schema.get("$defs", {})
+    if isinstance(schema, list):
+        return [_inline_refs(item, defs) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    if "$ref" in schema:
+        name = schema["$ref"].removeprefix("#/$defs/")
+        return _inline_refs(defs[name], defs)  # type: ignore[index]
+    return {k: _inline_refs(v, defs) for k, v in schema.items() if k != "$defs"}
+
+
+def format_validation_errors(error: ValidationError) -> str:
     problems = []
     for e in error.errors(include_url=False):
         location = ".".join(str(part) for part in e["loc"]) or "arguments"
@@ -61,7 +79,7 @@ class Tool[A: ToolArgs]:
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": _strip_titles(self.Args.model_json_schema()),
+                "parameters": _strip_titles(_inline_refs(self.Args.model_json_schema())),
             },
         }
 
@@ -69,16 +87,39 @@ class Tool[A: ToolArgs]:
         try:
             parsed = self.Args.model_validate(args)
         except ValidationError as e:
-            raise ToolError(_format_errors(e)) from None
+            raise ToolError(format_validation_errors(e)) from None
         return self.execute(parsed, executor)
 
     def execute(self, args: A, executor: Executor) -> str:
         raise NotImplementedError
 
 
+def format_result(result: ExecResult, timeout: float) -> str:
+    """Render a command result for the model: stdout, then stderr, then any abnormal exit."""
+    parts = []
+    if result.stdout.strip():
+        parts.append(result.stdout.rstrip())
+    if result.stderr.strip():
+        parts.append(f"[stderr]\n{result.stderr.rstrip()}")
+    if result.timed_out:
+        parts.append(f"[timed out after {timeout:g}s; output may be partial]")
+    elif result.returncode != 0:
+        parts.append(f"[exit code {result.returncode}]")
+    return "\n".join(parts) or f"(no output, exit code {result.returncode})"
+
+
 def default_tools() -> dict[str, Tool]:
     from faultline.tools.read_file import ReadFile
     from faultline.tools.run_command import RunCommand
+    from faultline.tools.search_logs import SearchLogs
+    from faultline.tools.snapshot import SystemSnapshot
+    from faultline.tools.submit import SubmitDiagnosis
 
-    tools: list[Tool] = [RunCommand(), ReadFile()]
+    tools: list[Tool] = [
+        SystemSnapshot(),
+        RunCommand(),
+        SearchLogs(),
+        ReadFile(),
+        SubmitDiagnosis(),
+    ]
     return {t.name: t for t in tools}

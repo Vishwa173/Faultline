@@ -38,16 +38,23 @@ def _show_event(event: Event) -> None:
         console.print(
             Text(f"[step {event['step']}] model {event['latency_s']:.1f}s, {tokens} tokens", "dim")
         )
-        if event["tool_calls"] and event["content"]:
+        if event["content"] and event["content"].strip():
             console.print(Text(event["content"].strip(), "italic"))
+        if not event["tool_calls"]:
+            console.print(
+                Text("  no tool call: the model is asked to submit or continue", "yellow")
+            )
     elif kind == "tool_call":
         args = event["arguments"]
         if isinstance(args, dict):
-            target = args.get("command") or args.get("path") or ""
+            target = args.get("command") or args.get("path") or args.get("pattern") or ""
             reason = args.get("reason")
         else:
             target, reason = str(args), None
         console.print(Text.assemble(("→ ", "cyan"), (event["name"], "bold cyan"), f" {target}"))
+        if event.get("skipped"):
+            console.print(Text(f"  {event['output']}", "dim"))
+            return
         if reason:
             console.print(Text(f"  {reason}", "dim"))
         lines = event["output"].splitlines()
@@ -101,11 +108,14 @@ def diagnose(
     with tracer:
         result = run_agent(symptom, backend, default_tools(), executor, cfg, tracer)
 
-    if result.answer:
-        if quiet:
-            typer.echo(result.answer)
-        else:
-            console.print(Panel(Markdown(result.answer), title="Diagnosis", border_style="green"))
+    if result.answer and quiet:
+        typer.echo(result.answer)
+    elif result.diagnosis:
+        title = f"Diagnosis ({result.diagnosis.confidence} confidence)"
+        console.print(Panel(Markdown(result.answer or ""), title=title, border_style="green"))
+    elif result.answer:
+        title = "Unstructured answer (no valid submit_diagnosis)"
+        console.print(Panel(Markdown(result.answer), title=title, border_style="yellow"))
     else:
         console.print(f"[red]No diagnosis: the run stopped ({result.stop_reason}).[/red]")
 

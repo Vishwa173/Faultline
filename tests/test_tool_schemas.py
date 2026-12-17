@@ -31,3 +31,9 @@ def test_strip_titles_keeps_an_argument_named_title():
     schema = _strip_titles(Args.model_json_schema())
     assert "title" not in schema
     assert schema["properties"]["title"] == {"type": "string"}
+
+
+def test_schemas_are_self_contained():
+    """Nested models are inlined: no $ref pointers for the model or the server to resolve."""
+    text = json.dumps([t.schema for t in default_tools().values()])
+    assert "$ref" not in text and "$defs" not in text

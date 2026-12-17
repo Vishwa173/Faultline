@@ -3,7 +3,7 @@ from pydantic import Field
 from faultline.executors import Executor
 from faultline.safety.allowlist import validate
 from faultline.safety.limits import DEFAULT_TIMEOUT_S
-from faultline.tools import Tool, ToolArgs
+from faultline.tools import Tool, ToolArgs, format_result
 
 
 class RunCommandArgs(ToolArgs):
@@ -31,15 +31,4 @@ class RunCommand(Tool[RunCommandArgs]):
 
     def execute(self, args: RunCommandArgs, executor: Executor) -> str:
         argv = validate(args.command)
-        result = executor.run(argv, timeout=DEFAULT_TIMEOUT_S)
-
-        parts = []
-        if result.stdout.strip():
-            parts.append(result.stdout.rstrip())
-        if result.stderr.strip():
-            parts.append(f"[stderr]\n{result.stderr.rstrip()}")
-        if result.timed_out:
-            parts.append(f"[timed out after {DEFAULT_TIMEOUT_S:.0f}s; output may be partial]")
-        elif result.returncode != 0:
-            parts.append(f"[exit code {result.returncode}]")
-        return "\n".join(parts) or f"(no output, exit code {result.returncode})"
+        return format_result(executor.run(argv, timeout=DEFAULT_TIMEOUT_S), DEFAULT_TIMEOUT_S)

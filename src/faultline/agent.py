@@ -1,4 +1,9 @@
-"""The agent loop: a ReAct-style cycle of model calls and tool calls, bounded by budgets."""
+"""The agent loop: a ReAct-style cycle of model calls and tool calls, bounded by budgets.
+
+A run ends when the model submits a valid diagnosis with ``submit_diagnosis``, or when a budget
+is used up. A reply without a tool call never ends a run: answers are always structured, and an
+answer written next to further tool calls cannot be mistaken for, or lost among, those calls.
+"""
 
 import time
 from dataclasses import asdict, dataclass, field
@@ -11,13 +16,25 @@ from faultline.safety.allowlist import UnsafeCommand
 from faultline.safety.limits import prepare_output
 from faultline.safety.paths import PathDenied
 from faultline.safety.redact import redact
+from faultline.schema import Diagnosis, is_grounded
 from faultline.tools import Tool, ToolError
+from faultline.tools.submit import SUBMIT_TOOL, SUBMITTED, SubmitDiagnosis
 from faultline.tracing import Tracer
 
 FORCE_FINAL_PROMPT = (
-    "The tool budget is used up. Do not call any more tools. Give your best diagnosis now from "
-    "the evidence gathered so far, and state your confidence honestly."
+    "The budget is used up. Call submit_diagnosis now with your best diagnosis from the evidence "
+    "gathered so far, and state your confidence honestly. No other tool is available."
 )
+NO_TOOL_CALL_PROMPT = (
+    "Your reply did not call a tool, so the run has not ended. To finish, call submit_diagnosis "
+    "with your report. To keep investigating, call another tool."
+)
+SKIPPED_SAME_TURN = "Not run: submit_diagnosis in the same turn ended the run."
+SKIPPED_FORCED = "Not run: only submit_diagnosis is available now."
+
+# Model calls allowed for the final submission once a budget is used up. The second attempt lets
+# the model correct an invalid report.
+FORCED_ATTEMPTS = 2
 
 # Characters per token, rounded down so that estimates err towards more tokens. Log and
 # command output tokenises less efficiently than prose.
@@ -29,24 +46,26 @@ class AgentConfig:
     max_steps: int = 15  # model calls that may request tools
     max_total_tokens: int = 150_000  # summed over all calls: the cost of the run
     # Size of the conversation in a single call. It must stay below the server's context
-    # window with room for the answer, or the server silently drops the oldest messages,
-    # including the system prompt.
+    # window with room for the answer, or the server rejects the request.
     max_context_tokens: int = 12_000
-    max_invalid_calls: int = 3  # consecutive tool calls that ended in an error
+    # Consecutive failed tool calls, or replies without a tool call, before the run stops.
+    max_invalid_calls: int = 3
     prompt_id: str = DEFAULT_PROMPT_ID
 
 
 @dataclass
 class RunResult:
-    answer: str | None
+    answer: str | None  # the report as text: the rendered diagnosis, or unstructured text
     steps: int
-    stop_reason: (
-        str  # "final" | "step_budget" | "token_budget" | "context_budget" | "invalid_calls"
-    )
+    stop_reason: str  # "submitted" or the budget that ended the run, e.g. "step_budget"
     messages: list[dict[str, Any]] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    diagnosis: Diagnosis | None = None
+    # For each evidence item: whether its quote appears in this run's tool output.
+    evidence_grounded: list[bool] = field(default_factory=list)
     tool_calls: int = 0
     tool_errors: int = 0
+    text_replies: int = 0  # replies without a tool call
     redactions: int = 0  # secrets removed from tool output before the model saw it
     run_id: str | None = None
 
@@ -84,6 +103,21 @@ def _execute(call: ToolCall, tools: dict[str, Tool], executor: Executor) -> tupl
     return prepare_output(output), ok, redactions
 
 
+def _find_submission(
+    calls: list[ToolCall], submit: SubmitDiagnosis
+) -> tuple[ToolCall | None, Diagnosis | None, str | None]:
+    """Return the first valid submission among ``calls``, or the first submission error."""
+    error = None
+    for call in calls:
+        if call.name != SUBMIT_TOOL:
+            continue
+        try:
+            return call, submit.parse(call.arguments), None
+        except ToolError as e:
+            error = error or str(e)
+    return None, None, error
+
+
 def run_agent(
     symptom: str,
     backend: ModelBackend,
@@ -94,6 +128,9 @@ def run_agent(
 ) -> RunResult:
     cfg = cfg or AgentConfig()
     tracer = tracer or Tracer()
+    submit = tools.get(SUBMIT_TOOL)
+    if not isinstance(submit, SubmitDiagnosis):
+        raise ValueError(f"the tools must include {SUBMIT_TOOL}, the only way to end a run")
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": load_prompt(cfg.prompt_id)},
         {"role": "user", "content": symptom},
@@ -115,7 +152,7 @@ def run_agent(
         tools=schemas,
     )
 
-    def complete(tool_schemas: list[dict[str, Any]] | None) -> ModelResponse:
+    def complete(tool_schemas: list[dict[str, Any]], forced: bool = False) -> ModelResponse:
         call_started = time.monotonic()
         resp = backend.complete(messages, tool_schemas)
         result.usage.prompt_tokens += resp.usage.prompt_tokens
@@ -124,7 +161,7 @@ def run_agent(
         tracer.emit(
             "model_call",
             step=result.steps,
-            forced_final=tool_schemas is None,
+            forced_final=forced,
             latency_s=round(time.monotonic() - call_started, 3),
             prompt_tokens=resp.usage.prompt_tokens,
             completion_tokens=resp.usage.completion_tokens,
@@ -136,66 +173,124 @@ def run_agent(
         )
         return resp
 
+    def reply(call: ToolCall, output: str, ok: bool, step: int, **extra: Any) -> None:
+        """Answer one tool call in the conversation and the trace."""
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+        tracer.emit(
+            "tool_call",
+            step=step,
+            call_id=call.id,
+            name=call.name,
+            arguments=call.arguments if call.arguments is not None else call.raw_arguments,
+            ok=ok,
+            output=output,
+            **extra,
+        )
+
+    def run_end_fields() -> dict[str, Any]:
+        return {
+            "stop_reason": result.stop_reason,
+            "answer": result.answer,
+            "diagnosis": result.diagnosis.model_dump() if result.diagnosis else None,
+            "evidence_grounded": result.evidence_grounded,
+            "steps": result.steps,
+            "tool_calls": result.tool_calls,
+            "tool_errors": result.tool_errors,
+            "text_replies": result.text_replies,
+            "redactions": result.redactions,
+            "prompt_tokens": result.usage.prompt_tokens,
+            "completion_tokens": result.usage.completion_tokens,
+            "duration_s": round(time.monotonic() - started, 3),
+            "messages": messages,
+        }
+
     def finish(reason: str, answer: str | None) -> RunResult:
         result.stop_reason, result.answer = reason, answer
-        tracer.emit(
-            "run_end",
-            stop_reason=reason,
-            answer=answer,
-            steps=result.steps,
-            tool_calls=result.tool_calls,
-            tool_errors=result.tool_errors,
-            redactions=result.redactions,
-            prompt_tokens=result.usage.prompt_tokens,
-            completion_tokens=result.usage.completion_tokens,
-            duration_s=round(time.monotonic() - started, 3),
-            messages=messages,
-        )
+        tracer.emit("run_end", **run_end_fields())
         return result
 
+    def accept(
+        resp: ModelResponse, chosen: ToolCall, diagnosis: Diagnosis, skipped_note: str, reason: str
+    ) -> RunResult:
+        """End the run with a valid submission. Other calls in the turn are answered, not run."""
+        # Grounding is checked against the evidence gathered before this turn.
+        outputs = [m["content"] for m in messages if m["role"] == "tool"]
+        for call in resp.tool_calls:
+            if call is chosen:
+                reply(call, SUBMITTED, True, result.steps)
+            else:
+                reply(call, skipped_note, False, result.steps, skipped=True)
+        result.tool_calls += 1
+        result.diagnosis = diagnosis
+        result.evidence_grounded = [is_grounded(e.quote, outputs) for e in diagnosis.evidence]
+        return finish(reason, diagnosis.to_markdown(result.evidence_grounded))
+
     def force_final(reason: str) -> RunResult:
+        """Ask for a submission with no other tool available, allowing one correction."""
         messages.append({"role": "user", "content": FORCE_FINAL_PROMPT})
-        return finish(reason, complete(None).content)
+        text = None
+        for _ in range(FORCED_ATTEMPTS):
+            resp = complete([submit.schema], forced=True)
+            text = resp.content or text
+            chosen, diagnosis, error = _find_submission(resp.tool_calls, submit)
+            if chosen is not None and diagnosis is not None:
+                return accept(resp, chosen, diagnosis, SKIPPED_FORCED, reason)
+            if not resp.tool_calls:
+                break  # a text reply: keep it as an unstructured answer
+            for call in resp.tool_calls:
+                if call.name == SUBMIT_TOOL:
+                    reply(call, f"ERROR: {error or call.parse_error}", False, result.steps)
+                    result.tool_calls += 1
+                    result.tool_errors += 1
+                else:
+                    reply(call, SKIPPED_FORCED, False, result.steps, skipped=True)
+        return finish(reason, text.strip() if text and text.strip() else None)
 
     def loop() -> RunResult:
         nonlocal invalid_streak
         for step in range(1, cfg.max_steps + 1):
             result.steps = step
             resp = complete(schemas)
-            if not resp.tool_calls:
-                return finish("final", resp.content)
 
-            # Several calls in one turn are allowed: every tool is read-only.
             new_chars = 0
-            for call in resp.tool_calls:
-                call_started = time.monotonic()
-                output, ok, redactions = _execute(call, tools, executor)
-                result.tool_calls += 1
-                result.redactions += redactions
-                if ok:
-                    invalid_streak = 0
-                else:
-                    invalid_streak += 1
-                    result.tool_errors += 1
-                new_chars += len(output)
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
-                tracer.emit(
-                    "tool_call",
-                    step=step,
-                    call_id=call.id,
-                    name=call.name,
-                    arguments=call.arguments if call.arguments is not None else call.raw_arguments,
-                    ok=ok,
-                    latency_s=round(time.monotonic() - call_started, 3),
-                    redactions=redactions,
-                    output=output,
-                )
+            if not resp.tool_calls:
+                # Plain text never ends a run; the model is told how to finish.
+                result.text_replies += 1
+                invalid_streak += 1
+                messages.append({"role": "user", "content": NO_TOOL_CALL_PROMPT})
+                new_chars += len(NO_TOOL_CALL_PROMPT)
+            else:
+                # A valid submission ends the run before anything else in the turn is run.
+                chosen, diagnosis, _ = _find_submission(resp.tool_calls, submit)
+                if chosen is not None and diagnosis is not None:
+                    return accept(resp, chosen, diagnosis, SKIPPED_SAME_TURN, "submitted")
+
+                # Several calls in one turn are allowed: every tool is read-only.
+                for call in resp.tool_calls:
+                    call_started = time.monotonic()
+                    output, ok, redactions = _execute(call, tools, executor)
+                    result.tool_calls += 1
+                    result.redactions += redactions
+                    if ok:
+                        invalid_streak = 0
+                    else:
+                        invalid_streak += 1
+                        result.tool_errors += 1
+                    new_chars += len(output)
+                    reply(
+                        call,
+                        output,
+                        ok,
+                        step,
+                        latency_s=round(time.monotonic() - call_started, 3),
+                        redactions=redactions,
+                    )
 
             if invalid_streak >= cfg.max_invalid_calls:
                 return finish("invalid_calls", None)
             if result.usage.total > cfg.max_total_tokens:
                 return force_final("token_budget")
-            # The next call's prompt is this call's prompt and reply plus the new tool output.
+            # The next call's prompt is this call's prompt and reply plus the new messages.
             next_prompt = resp.usage.total + new_chars // _CHARS_PER_TOKEN
             if next_prompt > cfg.max_context_tokens:
                 return force_final("context_budget")
@@ -207,20 +302,6 @@ def run_agent(
     except BaseException as e:
         # Ctrl+C or a crash: end the trace before the exception propagates, so every trace
         # has a run_end event.
-        reason = "interrupted" if isinstance(e, KeyboardInterrupt) else "error"
-        result.stop_reason = reason
-        tracer.emit(
-            "run_end",
-            stop_reason=reason,
-            error=repr(e),
-            answer=None,
-            steps=result.steps,
-            tool_calls=result.tool_calls,
-            tool_errors=result.tool_errors,
-            redactions=result.redactions,
-            prompt_tokens=result.usage.prompt_tokens,
-            completion_tokens=result.usage.completion_tokens,
-            duration_s=round(time.monotonic() - started, 3),
-            messages=messages,
-        )
+        result.stop_reason = "interrupted" if isinstance(e, KeyboardInterrupt) else "error"
+        tracer.emit("run_end", error=repr(e), **run_end_fields())
         raise

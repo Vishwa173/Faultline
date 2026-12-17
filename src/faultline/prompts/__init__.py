@@ -9,7 +9,7 @@ import re
 from functools import cache
 from pathlib import Path
 
-DEFAULT_PROMPT_ID = "system_v1"
+DEFAULT_PROMPT_ID = "system_v2"
 
 
 @cache

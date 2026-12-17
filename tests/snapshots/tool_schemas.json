@@ -2,6 +2,17 @@
   {
     "type": "function",
     "function": {
+      "name": "system_snapshot",
+      "description": "Overview of the machine in one call: uptime and load, failed systemd units, memory, disk usage, listening TCP sockets and the latest error-level journal entries. A good first call for most problems. Takes no arguments.",
+      "parameters": {
+        "properties": {},
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "run_command",
       "description": "Run one read-only diagnostic command on the machine and return its output. Use it to inspect services (systemctl status/show/cat), logs (journalctl -u UNIT -n 50 --no-pager), disks (df -h, findmnt, lsblk), processes (ps), sockets (ss -tlnp), networking (ip addr show) and permissions (stat, ls -l, namei -l). Only allowlisted read-only commands are permitted. Commands run without a shell, so pipes, redirects, '&&', variables and wildcards do not work: use the command's own options instead (for example journalctl -g PATTERN rather than grep). Long output is cut in the middle; commands time out after 10 seconds.",
       "parameters": {
@@ -20,6 +31,85 @@
         "required": [
           "command",
           "reason"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_logs",
+      "description": "Search the systemd journal with a regular expression, optionally limited to one unit, a start time and a minimum priority. Returns the most recent matching lines with timestamps. Use it instead of piping journalctl into grep, which is not possible.",
+      "parameters": {
+        "properties": {
+          "pattern": {
+            "description": "Regular expression to search for, e.g. 'denied|refused|No such file'. Case-insensitive unless it contains capital letters.",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9@._:\\\\-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only this systemd unit, e.g. 'nginx.service'."
+          },
+          "since": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "pattern": "^[A-Za-z0-9 :+.-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only entries after this time, e.g. '-1h', 'today', '2026-12-16 10:00'."
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "enum": [
+                  "emerg",
+                  "alert",
+                  "crit",
+                  "err",
+                  "warning",
+                  "notice",
+                  "info",
+                  "debug"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only entries at this priority or more severe, e.g. 'err'."
+          },
+          "max_lines": {
+            "default": 50,
+            "description": "Most recent matching lines to return, at most 200.",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pattern"
         ],
         "type": "object"
       }
@@ -53,6 +143,99 @@
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "submit_diagnosis",
+      "description": "Submit the final diagnosis and end the run. Call it once, on its own, when one hypothesis is supported by direct evidence, or when the budget runs out (then with confidence low). Other tool calls in the same turn are not run. Invalid reports are returned with the errors to correct.",
+      "parameters": {
+        "properties": {
+          "root_cause": {
+            "description": "One or two specific, checkable sentences naming the exact file, setting or resource at fault, not only the symptom.",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "evidence": {
+            "description": "The lines that support the root cause, each quoted exactly from tool output.",
+            "items": {
+              "properties": {
+                "source": {
+                  "description": "Where it was seen: the command that printed it, or path:line for a file.",
+                  "maxLength": 300,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "quote": {
+                  "description": "The exact text from the tool output, copied verbatim, not paraphrased.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "quote"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "fix": {
+            "description": "The smallest safe fix, in order. Empty if the cause is unknown. These are recommendations for a human: they are not run.",
+            "items": {
+              "properties": {
+                "command": {
+                  "description": "A command to run.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "explanation": {
+                  "description": "One line: what this command changes and why.",
+                  "maxLength": 300,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "explanation"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "verify": {
+            "description": "One command that confirms the fix worked.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "confidence": {
+            "description": "low if the evidence is insufficient or indirect.",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_cause",
+          "evidence",
+          "fix",
+          "verify",
+          "confidence"
         ],
         "type": "object"
       }

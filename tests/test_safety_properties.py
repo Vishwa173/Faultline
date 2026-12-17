@@ -21,6 +21,7 @@ from faultline.safety.allowlist import (
 from faultline.safety.limits import collapse_repeats, truncate
 from faultline.safety.paths import ALLOWED_ROOTS, PathDenied, check_readable
 from faultline.safety.redact import redact
+from faultline.tools.search_logs import SearchLogsArgs, build_argv
 
 # Characters that matter to a shell or to option parsing, mixed with ordinary ones.
 _TRICKY = ";|&`$<>\\\n\r\0'\" -=./*?~#(){}[]!"
@@ -174,3 +175,28 @@ def test_collapse_never_grows_output_and_keeps_every_distinct_line(lines):
     assert len(out.split("\n")) <= len(lines) or not lines
     for line in set(lines):
         assert line in out.split("\n")
+
+
+# --- search_logs --------------------------------------------------------------------------
+
+_SEARCH_OPTIONS = ("--lines=", "--grep=", "--unit=", "--since=", "--priority=")
+
+
+@settings(max_examples=1000)
+@given(
+    command_text,
+    st.one_of(st.none(), command_text),
+    st.one_of(st.none(), command_text),
+)
+def test_search_logs_values_never_become_options(pattern, unit, since):
+    """Whatever the model sends, the argv is journalctl with fixed flags and one token per
+    filter, so no value can add an option of its own."""
+    try:
+        args = SearchLogsArgs.model_validate({"pattern": pattern, "unit": unit, "since": since})
+    except ValueError:
+        return
+    argv = build_argv(args)
+    assert argv[:4] == ["journalctl", "--no-pager", "--quiet", "--output=short-iso"]
+    assert all(arg.startswith(_SEARCH_OPTIONS) for arg in argv[4:])
+    assert sum(arg.startswith("--grep=") for arg in argv) == 1
+    assert len(argv) == 6 + (args.unit is not None) + (args.since is not None)
