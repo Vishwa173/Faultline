@@ -1,6 +1,7 @@
 """Command-line interface: ``faultline diagnose "symptom"``."""
 
 import os
+from contextlib import ExitStack
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -21,7 +22,7 @@ from faultline.backends.gemini import (
 from faultline.backends.openai_compat import OLLAMA_URL, OpenAICompatBackend
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
-from faultline.executors.podman import PodmanExecutor
+from faultline.executors.podman import DEFAULT_IMAGE, PodmanExecutor, Sandbox, SandboxSpec
 from faultline.prompts import DEFAULT_PROMPT_ID
 from faultline.tools import default_tools
 from faultline.tracing import Event, Tracer
@@ -140,6 +141,16 @@ def diagnose(
     container: Annotated[
         str | None, typer.Option(help="Diagnose this running Podman container, not the host.")
     ] = None,
+    image: Annotated[
+        str | None,
+        typer.Option(
+            help=f"Start a fresh sandbox container from this image (e.g. {DEFAULT_IMAGE}), "
+            "diagnose it, then remove it."
+        ),
+    ] = None,
+    keep: Annotated[
+        bool, typer.Option(help="Keep the sandbox container after the run, for inspection.")
+    ] = False,
     as_user: Annotated[
         str, typer.Option(help="User that runs the agent's commands in the container.")
     ] = "faultline",
@@ -148,22 +159,46 @@ def diagnose(
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only the answer.")] = False,
 ) -> None:
     """Diagnose a problem on this machine, or in a container, with read-only tools."""
+    if container and image:
+        console.print("[red]Give --container or --image, not both.[/red]")
+        raise typer.Exit(1)
     backend = _make_backend(provider, model, base_url, think, min_interval)
-    executor: Executor = LocalExecutor()
-    if container:
-        podman = PodmanExecutor(container, user=as_user)
-        try:
-            podman.check()
-        except ExecutorError as e:
-            console.print(f"[red]{e}[/red]")
-            raise typer.Exit(1) from None
-        executor = podman
     cfg = AgentConfig(max_steps=max_steps, max_context_tokens=max_context_tokens, prompt_id=prompt)
     listener = None if quiet else _show_event
     tracer = Tracer.to_dir(trace_dir, listener) if trace else Tracer(listener=listener)
 
-    with tracer:
+    with ExitStack() as stack:
+        stack.enter_context(tracer)
+        executor: Executor = LocalExecutor()
+        try:
+            if image:
+                sandbox = Sandbox(SandboxSpec(image=image), keep=keep)
+                timing = stack.enter_context(sandbox).timing
+                assert timing is not None
+                tracer.emit("sandbox", container=sandbox.name, image=image, **vars(timing))
+                if not quiet:
+                    console.print(
+                        Text(
+                            f"sandbox {sandbox.name}: booted in {timing.booted_s:.2f}s "
+                            f"({timing.state})",
+                            "dim",
+                        )
+                    )
+                container = sandbox.name
+            if container:
+                podman = PodmanExecutor(container, user=as_user)
+                podman.check()
+                executor = podman
+        except ExecutorError as e:
+            console.print(f"[red]{e}[/red]")
+            tracer.close()
+            # No run took place, so an empty trace file would only clutter the trace folder.
+            if tracer.path and tracer.path.stat().st_size == 0:
+                tracer.path.unlink()
+            raise typer.Exit(1) from None
         result = run_agent(symptom, backend, default_tools(), executor, cfg, tracer)
+        if image and keep:
+            console.print(f"Kept container {container}; remove it with: podman rm -f {container}")
 
     if result.answer and quiet:
         typer.echo(result.answer)

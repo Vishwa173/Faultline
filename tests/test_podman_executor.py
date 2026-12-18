@@ -1,9 +1,12 @@
 """PodmanExecutor tests with the host side faked, so they run without Podman."""
 
+import os
+
 import pytest
 
 from faultline.executors import ExecResult, ExecutorError
-from faultline.executors.podman import PodmanExecutor
+from faultline.executors.local import LocalExecutor
+from faultline.executors.podman import SANDBOX_LABEL, PodmanExecutor, Sandbox, SandboxSpec
 
 
 class FakeHost:
@@ -108,3 +111,133 @@ def test_check_passes_for_a_running_container():
     ex, host = executor(ExecResult("true\n", "", 0), ExecResult("", "", 0))
     ex.check()
     assert host.calls[0][0][:3] == ["podman", "container", "inspect"]
+
+
+# --- Sandbox --------------------------------------------------------------------------------
+
+BUS_DOWN = ExecResult("", "Failed to connect to system scope bus via local transport", 1)
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def sandbox(*results: ExecResult, **kwargs) -> tuple[Sandbox, FakeHost, FakeClock]:
+    host, clock = FakeHost(*results), FakeClock()
+    box = Sandbox(name="fl-test", host=host, clock=clock, sleep=clock.sleep, **kwargs)
+    return box, host, clock
+
+
+def test_sandbox_run_arguments_isolate_the_container():
+    argv = SandboxSpec(image="img").run_args("fl-x")
+    assert argv[:2] == ["run", "--detach"]
+    assert argv[-1] == "img"
+    for flag in (
+        "--pull=never",
+        "--systemd=always",
+        "--network=none",
+        "--memory=512m",
+        "--pids-limit=256",
+        "--cpus=1",
+        "--security-opt=no-new-privileges",
+        f"{SANDBOX_LABEL}=1",
+    ):
+        assert flag in argv
+    assert argv[argv.index("--name") + 1] == "fl-x"
+
+
+def test_sandbox_waits_until_systemd_has_booted_then_removes_itself():
+    box, host, _ = sandbox(
+        ExecResult("0123abcd\n", "", 0),  # podman run
+        BUS_DOWN,  # PID 1 has not opened its D-Bus socket yet
+        ExecResult("running\n", "", 0),
+        ExecResult("", "", 0),  # podman rm
+    )
+    with box as b:
+        assert b.timing is not None
+        assert b.timing.state == "running"
+        assert b.timing.polls == 2
+        assert b.executor().user == "faultline"
+        assert b.executor(user=None).user is None
+    argvs = [argv for argv, _ in host.calls]
+    assert argvs[0][:2] == ["podman", "run"]
+    assert argvs[1][-3:] == ["systemctl", "is-system-running", "--wait"]
+    assert "--user" not in argvs[1]  # the boot check runs as root
+    assert argvs[-1] == ["podman", "rm", "--force", "--time", "0", "fl-test"]
+
+
+def test_degraded_counts_as_booted():
+    box, _, _ = sandbox(ExecResult("id\n", "", 0), ExecResult("degraded\n", "", 1))
+    assert box.start().state == "degraded"
+
+
+def test_a_failed_run_raises_and_removes_nothing():
+    box, host, _ = sandbox(ExecResult("", "Error: image not known", 125))
+    with pytest.raises(ExecutorError, match="image not known"), box:
+        pass
+    assert len(host.calls) == 1
+
+
+def test_a_boot_timeout_removes_the_container():
+    results = [ExecResult("id\n", "", 0)] + [BUS_DOWN] * 1000 + [ExecResult("", "", 0)]
+    box, host, _ = sandbox(*results, boot_timeout_s=1.0)
+    with pytest.raises(ExecutorError, match="did not finish booting"):
+        box.start()
+    assert host.calls[-1][0][:3] == ["podman", "rm", "--force"]
+
+
+def test_an_error_inside_the_block_still_removes_the_container():
+    box, host, _ = sandbox(
+        ExecResult("id\n", "", 0), ExecResult("running\n", "", 0), ExecResult("", "", 0)
+    )
+    with pytest.raises(RuntimeError), box:
+        raise RuntimeError("agent crashed")
+    assert host.calls[-1][0][:2] == ["podman", "rm"]
+
+
+def test_keep_leaves_the_container_running():
+    box, host, _ = sandbox(ExecResult("id\n", "", 0), ExecResult("running\n", "", 0), keep=True)
+    with box:
+        pass
+    assert all(argv[1] != "rm" for argv, _ in host.calls)
+
+
+def test_failed_units_are_listed():
+    listing = "webapp.service loaded failed failed Demo web application\n"
+    box, _, _ = sandbox(ExecResult(listing, "", 0))
+    assert box.failed_units() == ["webapp.service"]
+
+
+def test_sandbox_names_are_unique():
+    assert len({Sandbox().name for _ in range(100)}) == 100
+
+
+# --- Live sandbox (opt-in: needs Podman and the image) --------------------------------------
+
+
+@pytest.mark.skipif(
+    os.environ.get("FAULTLINE_PODMAN_TESTS") != "1",
+    reason="set FAULTLINE_PODMAN_TESTS=1 to start a real container",
+)
+def test_live_sandbox_boots_and_runs_commands_unprivileged():
+    with Sandbox() as box:
+        assert box.timing is not None and box.timing.state == "running"
+        ex = box.executor()
+        assert ex.run(["id", "-un"], 10).stdout.strip() == "faultline"
+        assert ex.run(["systemctl", "is-active", "webapp"], 10).stdout.strip() == "active"
+        # The sandbox has no route out: only the loopback interface exists.
+        links = ex.run(["ip", "-brief", "link"], 10).stdout
+        assert [line.split()[0] for line in links.splitlines()] == ["lo"]
+        # setuid programs cannot raise privileges.
+        status = ex.read_bytes("/proc/self/status", 10_000).decode()
+        assert "NoNewPrivs:\t1" in status
+        name = box.name
+    gone = LocalExecutor().run(["podman", "container", "exists", name], 15)
+    assert gone.returncode == 1

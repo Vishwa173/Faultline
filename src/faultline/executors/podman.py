@@ -1,20 +1,39 @@
-"""Executor that runs commands and reads files inside a running Podman container."""
+"""Podman support: an executor for a running container, and disposable sandbox containers."""
 
-from faultline.executors import ExecResult, ExecutorError
+import secrets
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Self
+
+from faultline.executors import ExecResult, Executor, ExecutorError
 from faultline.executors.local import SAFE_ENV, LocalExecutor
 
 # Extra seconds the host waits beyond the in-container timeout before killing the client.
 _CLIENT_GRACE_S = 5.0
 
+DEFAULT_IMAGE = "localhost/faultline-fedora-systemd"
+SANDBOX_LABEL = "faultline.sandbox"
+# Final states of `systemctl is-system-running`; any other answer means boot is not finished.
+_BOOTED_STATES = ("running", "degraded")
+_READY_POLL_S = 0.05
+
 
 class PodmanExecutor:
-    def __init__(self, container: str, user: str | None = None, podman: str = "podman"):
+    def __init__(
+        self,
+        container: str,
+        user: str | None = None,
+        podman: str = "podman",
+        host: Executor | None = None,
+    ):
         self.container = container
         # None runs as the container's default user (usually root). An unprivileged user is
         # preferred: least privilege holds even if a command slips past the allowlist.
         self.user = user
         self.podman = podman
-        self._host = LocalExecutor()
+        # Runs the podman client itself; replaced by a fake in tests.
+        self._host = host or LocalExecutor()
 
     def check(self) -> None:
         """Raise ``ExecutorError`` unless the container is running and the user can run commands."""
@@ -75,3 +94,135 @@ class PodmanExecutor:
         # The output was decoded with replacement characters; the bytes are re-encoded, so
         # binary content is detected by NUL bytes, which decoding preserves.
         return result.stdout.encode("utf-8")
+
+
+@dataclass(frozen=True)
+class SandboxSpec:
+    """How a sandbox container is created. The defaults isolate it from the host."""
+
+    image: str = DEFAULT_IMAGE
+    memory: str = "512m"
+    pids_limit: int = 256
+    cpus: float = 1.0
+    # No network by default: the loopback interface still exists, so services can listen
+    # and be checked, but nothing in the container can reach the host or the internet.
+    network: str = "none"
+    extra_args: tuple[str, ...] = ()
+
+    def run_args(self, name: str) -> list[str]:
+        return [
+            "run",
+            "--detach",
+            "--name",
+            name,
+            "--hostname",
+            name,
+            "--label",
+            f"{SANDBOX_LABEL}=1",
+            # Only a locally built image is used: a typo must fail, not fetch from a registry.
+            "--pull=never",
+            "--systemd=always",
+            f"--network={self.network}",
+            f"--memory={self.memory}",
+            f"--pids-limit={self.pids_limit}",
+            f"--cpus={self.cpus:g}",
+            # setuid programs (su, sudo) cannot raise privileges; systemd starts services as
+            # their users by itself, so the image still boots normally.
+            "--security-opt=no-new-privileges",
+            *self.extra_args,
+            self.image,
+        ]
+
+
+@dataclass
+class StartupTiming:
+    """Seconds from the start of ``podman run`` until each milestone."""
+
+    created_s: float
+    booted_s: float
+    polls: int
+    state: str
+
+
+@dataclass
+class Sandbox:
+    """A disposable systemd container: started on entry, booted, and removed on exit.
+
+    The container itself is never trusted: commands run in it only through a
+    ``PodmanExecutor``, as an unprivileged user unless the caller asks otherwise.
+    """
+
+    spec: SandboxSpec = field(default_factory=SandboxSpec)
+    name: str = field(default_factory=lambda: f"fl-{secrets.token_hex(4)}")
+    podman: str = "podman"
+    host: Executor = field(default_factory=LocalExecutor)
+    boot_timeout_s: float = 60.0
+    keep: bool = False
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    timing: StartupTiming | None = None
+
+    def __post_init__(self) -> None:
+        self._root = PodmanExecutor(self.name, podman=self.podman, host=self.host)
+        self._started = False
+
+    def start(self) -> StartupTiming:
+        """Create the container and wait until systemd has finished booting."""
+        t0 = self.clock()
+        created = self.host.run([self.podman, *self.spec.run_args(self.name)], timeout=60)
+        if created.returncode != 0:
+            detail = created.stderr.strip() or f"exit code {created.returncode}"
+            raise ExecutorError(f"cannot start a container from {self.spec.image!r}: {detail}")
+        self._started = True
+        created_s = self.clock() - t0
+        try:
+            state, polls = self._wait_for_boot(t0)
+        except BaseException:
+            self.remove()
+            raise
+        self.timing = StartupTiming(created_s, self.clock() - t0, polls, state)
+        return self.timing
+
+    def _wait_for_boot(self, t0: float) -> tuple[str, int]:
+        polls = 0
+        while True:
+            remaining = self.boot_timeout_s - (self.clock() - t0)
+            if remaining <= 0:
+                raise ExecutorError(
+                    f"container {self.name!r} did not finish booting in {self.boot_timeout_s:g} s"
+                )
+            polls += 1
+            # Until PID 1 opens its D-Bus socket, systemctl fails at once; after that, --wait
+            # blocks until every start-up job has finished.
+            result = self._root.run(
+                ["systemctl", "is-system-running", "--wait"], timeout=max(1.0, remaining)
+            )
+            state = result.stdout.strip()
+            if state in _BOOTED_STATES:
+                return state, polls
+            self.sleep(_READY_POLL_S)
+
+    def failed_units(self) -> list[str]:
+        """Names of failed units: the reason a booted container reports ``degraded``."""
+        result = self._root.run(
+            ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend"], timeout=15
+        )
+        return [line.split()[0] for line in result.stdout.splitlines() if line.strip()]
+
+    def executor(self, user: str | None = "faultline") -> PodmanExecutor:
+        """An executor for the agent's commands; ``user=None`` runs them as root."""
+        return PodmanExecutor(self.name, user=user, podman=self.podman, host=self.host)
+
+    def remove(self) -> None:
+        if not self._started or self.keep:
+            return
+        # The container is disposable, so it is killed at once instead of shut down cleanly.
+        self.host.run([self.podman, "rm", "--force", "--time", "0", self.name], timeout=60)
+        self._started = False
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.remove()

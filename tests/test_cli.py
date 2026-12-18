@@ -5,6 +5,8 @@ from typer.testing import CliRunner
 from faultline import cli
 from faultline.backends import ModelResponse, ToolCall, Usage
 from faultline.backends.gemini import GEMINI_DEFAULT_MODEL, GEMINI_URL
+from faultline.executors import ExecutorError
+from faultline.executors.podman import StartupTiming
 from faultline.tracing import read_trace
 
 REPORT = {
@@ -70,3 +72,73 @@ def test_provider_settings(monkeypatch):
     assert gemini["max_retries"] > 2
     assert (ollama["model"], ollama["reasoning_effort"]) == ("qwen3.5:4b", "none")
     assert "temperature" not in ollama  # the backend's deterministic default
+
+
+def test_container_and_image_are_exclusive():
+    result = CliRunner().invoke(
+        cli.app, ["diagnose", "x", "--container", "a", "--image", "b", "--no-trace"]
+    )
+    assert result.exit_code == 1
+    assert "not both" in result.stderr
+
+
+class FakeSandbox:
+    instances: list["FakeSandbox"] = []
+
+    def __init__(self, spec, keep=False):
+        self.spec, self.keep, self.name = spec, keep, "fl-fake"
+        self.timing = StartupTiming(created_s=0.1, booted_s=0.3, polls=2, state="running")
+        self.removed = False
+        FakeSandbox.instances.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.removed = True
+
+
+class FakePodman:
+    def __init__(self, container, user=None):
+        self.container, self.user = container, user
+
+    def check(self):
+        pass
+
+
+def test_image_starts_a_sandbox_and_removes_it_after_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "OpenAICompatBackend", OneAnswerBackend)
+    monkeypatch.setattr(cli, "Sandbox", FakeSandbox)
+    monkeypatch.setattr(cli, "PodmanExecutor", FakePodman)
+    result = CliRunner().invoke(
+        cli.app, ["diagnose", "x", "--image", "img", "--quiet", "--trace-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 0
+    (box,) = FakeSandbox.instances
+    assert (box.spec.image, box.keep, box.removed) == ("img", False, True)
+    (trace,) = tmp_path.glob("*.jsonl")
+    events = read_trace(trace)
+    sandbox = next(e for e in events if e["event"] == "sandbox")
+    assert (sandbox["container"], sandbox["state"], sandbox["booted_s"]) == (
+        "fl-fake",
+        "running",
+        0.3,
+    )
+    start = next(e for e in events if e["event"] == "run_start")
+    assert start["executor"] == "FakePodman"
+
+
+class BrokenSandbox(FakeSandbox):
+    def __enter__(self):
+        raise ExecutorError("cannot start a container from 'img': image not known")
+
+
+def test_a_failed_sandbox_start_leaves_no_empty_trace(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "OpenAICompatBackend", OneAnswerBackend)
+    monkeypatch.setattr(cli, "Sandbox", BrokenSandbox)
+    result = CliRunner().invoke(
+        cli.app, ["diagnose", "x", "--image", "img", "--trace-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 1
+    assert "image not known" in result.stderr
+    assert list(tmp_path.glob("*.jsonl")) == []
