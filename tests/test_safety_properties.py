@@ -6,6 +6,7 @@ the hand-written cases.
 """
 
 import posixpath
+import re
 import shlex
 
 from hypothesis import example, given, settings
@@ -147,11 +148,14 @@ secret_values = st.text(
     secret_values,
     st.text(max_size=40).filter(lambda t: "\n" not in t),
 )
+@example(key="password", separator="=", value="secret", context="")
 def test_secret_assignments_never_survive_redaction(key, separator, value, context):
     text = f"{context}\n{key}{separator}{value}\n{context}"
     redacted, count = redact(text)
     # Check the assignment line only: the surrounding text may contain the same characters.
-    assert value not in redacted.split("\n")[1]
+    # The markers are removed first, since a value such as "secret" can equal a marker label.
+    line = re.sub(r"\[REDACTED:[a-z_ -]+\]", "", redacted.split("\n")[1])
+    assert value not in line
     assert count >= 1
 
 
