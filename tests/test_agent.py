@@ -18,7 +18,7 @@ from faultline.backends.openai_compat import parse_arguments
 from faultline.executors import ExecResult
 from faultline.prompts import DEFAULT_PROMPT_ID, load_prompt
 from faultline.tools import default_tools
-from faultline.tools.submit import SUBMIT_TOOL, SUBMITTED
+from faultline.tools.submit import SUBMIT_TOOL, SUBMITTED, SubmitDiagnosis
 from faultline.tracing import Tracer, read_trace
 
 
@@ -172,6 +172,19 @@ def test_consecutive_invalid_calls_stop_the_run():
     backend = ScriptedBackend(tool_turn(bad))
     result = run(backend, AgentConfig(max_invalid_calls=3))
     assert (result.stop_reason, result.answer, result.steps) == ("invalid_calls", None, 3)
+
+
+def test_an_invalid_streak_still_allows_a_forced_submission():
+    # Seen live: after reading the status, the model tried curl three times (pipes, then a
+    # command not on the allowlist). The evidence it already had must not be thrown away.
+    bad = call("run_command", {"command": "curl -s http://localhost:8080/", "reason": "x"})
+    backend = ScriptedBackend(
+        tool_turn(status_call()), tool_turn(bad), tool_turn(bad), tool_turn(bad), answer()
+    )
+    result = run(backend, AgentConfig(max_invalid_calls=3))
+    assert (result.stop_reason, result.steps) == ("invalid_calls", 4)
+    assert result.diagnosis is not None
+    assert backend.requests[-1]["tools"] == [SubmitDiagnosis().schema]
 
 
 def test_a_valid_call_resets_the_invalid_streak():
@@ -397,8 +410,13 @@ def test_text_reply_does_not_end_the_run():
 
 def test_text_replies_count_towards_the_invalid_streak():
     result = run(ScriptedBackend(text_reply()), AgentConfig(max_invalid_calls=3))
-    assert (result.stop_reason, result.steps, result.answer) == ("invalid_calls", 3, None)
-    assert result.text_replies == 3
+    # The forced turn also gets text, which is kept as an unstructured answer.
+    assert (result.stop_reason, result.steps, result.answer) == (
+        "invalid_calls",
+        3,
+        "ROOT CAUSE: X",
+    )
+    assert (result.text_replies, result.diagnosis) == (3, None)
 
 
 def test_forced_final_allows_one_correction():

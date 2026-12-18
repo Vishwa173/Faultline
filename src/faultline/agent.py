@@ -288,7 +288,8 @@ def run_agent(
                     )
 
             if invalid_streak >= cfg.max_invalid_calls:
-                return finish("invalid_calls", None)
+                # The evidence gathered before the streak may still support a diagnosis.
+                return force_final("invalid_calls")
             if result.usage.total > cfg.max_total_tokens:
                 return force_final("token_budget")
             # The next call's prompt is this call's prompt and reply plus the new messages.
