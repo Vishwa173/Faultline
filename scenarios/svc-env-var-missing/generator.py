@@ -1,8 +1,6 @@
 """svc-env-var-missing: the app needs a variable its EnvironmentFile no longer defines."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import misspell, web_service
 
 VARIABLES = {
@@ -15,7 +13,7 @@ OTHER_SETTINGS = ["LOG_LEVEL=info", "WORKERS=4", "TZ=UTC", "REQUEST_TIMEOUT=30"]
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("svc-env-var-missing", seed)
     params = web_service(rng)
     var = rng.choice(sorted(VARIABLES))
     value = VARIABLES[var].format(**params)

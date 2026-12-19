@@ -1,8 +1,6 @@
 """svc-masked-dependency: a required unit was masked, so the service can never start."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import PORTS, web_service
 
 DEPENDENCIES = {
@@ -14,7 +12,7 @@ DEPENDENCIES = {
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("svc-masked-dependency", seed)
     params = web_service(rng)
     dep_name = rng.choice(sorted(DEPENDENCIES))
     params |= {

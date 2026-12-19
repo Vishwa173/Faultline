@@ -41,7 +41,15 @@ from faultline.bench.graders.invariants import Invariants
 from faultline.bench.noise import noise_block
 from faultline.executors.podman import DEFAULT_IMAGE
 
-__all__ = ["Instance", "TemplateError", "generate", "list_templates", "noise_block", "render"]
+__all__ = [
+    "Instance",
+    "TemplateError",
+    "generate",
+    "instance_rng",
+    "list_templates",
+    "noise_block",
+    "render",
+]
 
 SCENARIOS_DIR = Path(__file__).resolve().parents[3] / "scenarios"
 
@@ -247,9 +255,19 @@ def _load_invariants(folder: Path, params: dict[str, Any]) -> Invariants:
     return Invariants(**{key: [_fill(v, params, where) for v in values] for key, values in inv})
 
 
+def instance_rng(template_id: str, seed: int) -> random.Random:
+    """The random source of one instance; every generator draws only from it.
+
+    The template ID is mixed in so templates vary independently: from ``Random(seed)`` alone,
+    seed 1 of every template would pick the same service name and port. A string seed is
+    hashed with SHA-512, so the result is the same on every machine and Python run.
+    """
+    return random.Random(f"{template_id}:{seed}")
+
+
 def _default_generate(template_id: str, seed: int) -> Instance:
     """For a template without generator.py: no parameters, only noise."""
-    rng = random.Random(seed)
+    rng = instance_rng(template_id, seed)
     params = {"noise_commands": noise_block(rng, level=rng.choice((1, 2, 3)))}
     return render(template_id, params, seed=seed, report_rng=rng)
 

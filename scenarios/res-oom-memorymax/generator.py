@@ -1,13 +1,11 @@
 """res-oom-memorymax: a memory limit below the app's start-up footprint gets it OOM-killed."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import web_service
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("res-oom-memorymax", seed)
     params = web_service(rng)
     params |= {
         "cache_mb": rng.choice([96, 128, 160]),

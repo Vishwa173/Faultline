@@ -2,7 +2,7 @@
 
 import random
 
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import web_service
 
 GOOD_PATH = "/usr/bin/python3"
@@ -25,7 +25,7 @@ def typo(path: str, rng: random.Random) -> tuple[str, str]:
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("svc-execstart-typo", seed)
     params = web_service(rng)
     bad_path, bad_token = typo(GOOD_PATH, rng)
     params |= {

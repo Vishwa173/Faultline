@@ -1,13 +1,11 @@
 """svc-notify-timeout: a unit expects a readiness notification that its app never sends."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import web_service
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("svc-notify-timeout", seed)
     params = web_service(rng)
     params |= {
         "timeout_s": rng.choice([3, 4, 5]),

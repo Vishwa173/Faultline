@@ -1,13 +1,11 @@
 """svc-daemon-reload-missing: a unit file changed on disk, but systemd still runs the old one."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import PORTS, web_service
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("svc-daemon-reload-missing", seed)
     params = web_service(rng)
     old_port, new_port = rng.sample(PORTS, 2)
     params |= {

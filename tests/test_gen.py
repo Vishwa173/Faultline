@@ -242,3 +242,11 @@ def test_cli_prints_an_instance_and_lists_templates(capsys):
     assert main([]) == 0
     assert "svc-execstart-typo" in capsys.readouterr().out
     assert main(["nope"]) == 1
+
+
+def test_templates_vary_independently_at_the_same_seed():
+    # With Random(seed) alone, seed s of every template drew the same service and port, so
+    # results across templates would be correlated by seed.
+    for seed in range(5):
+        services = {generate(tid, seed).params["service"] for tid in CATALOGUE}
+        assert len(services) >= 4, (seed, services)

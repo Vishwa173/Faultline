@@ -1,13 +1,11 @@
 """svc-user-missing: the unit runs as a misspelt user, so systemd cannot start it (217/USER)."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import misspell, web_service
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("svc-user-missing", seed)
     params = web_service(rng)
     user = rng.choice(["{service}", "svc-{service}", "{service}d"]).format(**params)
     params |= {

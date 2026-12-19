@@ -1,15 +1,13 @@
 """net-port-conflict: a leftover test server holds the port the service needs."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import web_service
 
 SQUATTERS = ("{service}-debug", "legacy-{service}", "dev-preview", "load-test-stub")
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("net-port-conflict", seed)
     params = web_service(rng)
     squatter = rng.choice(SQUATTERS).format(**params)
     params |= {

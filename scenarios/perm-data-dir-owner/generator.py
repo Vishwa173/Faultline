@@ -1,13 +1,11 @@
 """perm-data-dir-owner: data restored as root, so the service user can no longer write it."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import web_service
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("perm-data-dir-owner", seed)
     params = web_service(rng)
     service = params["service"]
     data_dir = rng.choice(["/var/lib/{s}", "/srv/{s}-data", "/var/opt/{s}"]).format(s=service)

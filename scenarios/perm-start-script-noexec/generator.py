@@ -1,13 +1,11 @@
 """perm-start-script-noexec: the wrapper script in ExecStart was copied without its x bit."""
 
-import random
-
-from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.gen import Instance, instance_rng, noise_block, render
 from faultline.bench.params import web_service
 
 
 def generate(seed: int) -> Instance:
-    rng = random.Random(seed)
+    rng = instance_rng("perm-start-script-noexec", seed)
     params = web_service(rng)
     name = rng.choice(["{s}-start", "run-{s}", "{s}.sh"]).format(s=params["service"])
     folder = rng.choice(["/usr/local/bin", "/usr/local/sbin", "{app_dir}/bin"]).format(**params)
