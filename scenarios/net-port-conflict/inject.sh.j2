@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# A leftover test server is enabled on the port, so the real service cannot bind it.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} /srv/{{ squatter }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ squatter }}.service <<'UNIT'
+[Unit]
+Description=Temporary test server
+
+[Service]
+WorkingDirectory=/srv/{{ squatter }}
+ExecStart=/usr/bin/{{ squatter_cmd }}
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ squatter | sh }}.service
+sleep 1
+systemctl enable --now {{ service | sh }}.service
+{{ noise_commands }}

@@ -1,0 +1,5 @@
+{% include "_lib/health.sh" %}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+# The squatter must not come back at the next boot either.
+systemctl is-enabled --quiet {{ squatter | sh }}.service && fail "{{ squatter }}.service is still enabled"
+true

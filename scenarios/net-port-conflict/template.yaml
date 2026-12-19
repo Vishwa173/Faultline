@@ -1,0 +1,24 @@
+id: net-port-conflict
+title: "service crash-loops: another process already holds its port"
+category: network
+difficulty: easy
+split: train
+user_reports:
+  - "{service} stopped answering after a colleague was testing something on this server."
+  - "{service} won't come up any more. It worked before the weekend."
+  - "{service} keeps failing, but the port still seems to answer with something weird"
+ground_truth:
+  root_cause: >
+    {squatter}.service ({squatter_cmd}) is listening on port {port}, so {service}
+    fails with OSError: [Errno 98] Address already in use and its unit crash-loops.
+    {squatter}.service must be stopped and disabled.
+  key_facts:
+    - ["{squatter}"]
+    - ["{port}"]
+  distractors:
+    - "firewall"
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [network, port, crash-loop]

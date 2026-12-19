@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run the service on the old port, then edit its unit to the new port without daemon-reload.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ old_port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+sed -i 's|app.py {{ old_port }}$|app.py {{ new_port }}|' /etc/systemd/system/{{ service }}.service
+# The admin restarts it, as the user says; without a reload the old definition starts again.
+systemctl restart {{ service | sh }}.service 2>/dev/null
+{{ noise_commands }}

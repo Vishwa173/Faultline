@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# A working service with its own user and data, then data ownership is lost to root.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ user | sh }}
+install -d -m 0755 {{ app_dir | sh }}
+install -d -m 0750 -o {{ user | sh }} -g {{ user | sh }} {{ data_dir | sh }} {{ data_dir | sh }}/logs
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ user }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+sleep 1
+systemctl stop {{ service | sh }}.service
+chown {{ recursive }}root:root {{ chown_target | sh }}
+systemctl start {{ service | sh }}.service
+{{ noise_commands }}

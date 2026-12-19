@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Install a service that requires a packaged dependency, then mask the dependency.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+# The dependency is installed like a package's unit, in /usr/lib, so that it can be masked.
+cat > /usr/lib/systemd/system/{{ dep }}.service <<'UNIT'
+[Unit]
+Description={{ dep_description }}
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server {{ dep_port }} --bind 127.0.0.1 --directory /var/empty
+Restart=on-failure
+UNIT
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+Requires={{ dep }}.service
+After=network.target {{ dep }}.service
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl mask {{ dep | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

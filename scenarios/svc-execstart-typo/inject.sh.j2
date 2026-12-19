@@ -3,10 +3,7 @@
 set -euo pipefail
 install -d -m 0755 {{ app_dir | sh }}
 cat > {{ app_dir | sh }}/app.py <<'APP'
-import http.server
-import socketserver
-
-socketserver.TCPServer(("", {{ port }}), http.server.SimpleHTTPRequestHandler).serve_forever()
+{% include "_lib/app.py.j2" %}
 APP
 cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
 [Unit]
@@ -14,7 +11,7 @@ Description={{ description }}
 After=network.target
 
 [Service]
-ExecStart={{ bad_path }} {{ app_dir }}/app.py
+ExecStart={{ bad_path }} {{ app_dir }}/app.py {{ port }}
 Restart=no
 
 [Install]

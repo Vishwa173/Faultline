@@ -1,0 +1,23 @@
+id: res-oom-memorymax
+title: "service is OOM-killed at start: MemoryMax= is below what it needs"
+category: resources
+difficulty: medium
+split: train
+user_reports:
+  - "{service} keeps dying right after it starts. It got bigger in the last release."
+  - "Since we put resource limits on our services, {service} won't stay up."
+  - "{service} crashes on startup, there's no Python traceback or anything"
+ground_truth:
+  root_cause: >
+    {service}.service sets MemoryMax={limit_mb}M, but the app loads about {cache_mb} MB
+    at start, so the kernel OOM killer kills it (Result: oom-kill) and the unit crash-loops.
+  key_facts:
+    - ["MemoryMax", "memory limit", "memory.max"]
+    - ["oom", "out of memory", "out-of-memory"]
+  distractors:
+    - "memory leak"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [resources, memory, oom, cgroup]

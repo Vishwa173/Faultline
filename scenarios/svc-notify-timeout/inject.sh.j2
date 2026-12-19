@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The unit says Type=notify, copied from a daemon that supports it; this app does not.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+TimeoutStartSec={{ timeout_s }}
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # times out
+{{ noise_commands }}

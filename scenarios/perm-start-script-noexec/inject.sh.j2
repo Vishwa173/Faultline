@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The service starts through a wrapper script, which a redeploy left without its execute bit.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} {{ script_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > {{ script | sh }} <<'SCRIPT'
+#!/bin/bash
+# Start {{ description }}.
+cd {{ app_dir }}
+exec /usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+SCRIPT
+chmod {{ bad_mode }} {{ script | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart={{ script }}
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

@@ -1,0 +1,4 @@
+set -euo pipefail
+chown -R {{ user | sh }}:{{ user | sh }} {{ data_dir | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

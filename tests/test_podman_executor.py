@@ -144,6 +144,7 @@ def test_sandbox_run_arguments_isolate_the_container():
         "--systemd=always",
         "--network=none",
         "--memory=512m",
+        "--memory-swap=512m",
         "--pids-limit=256",
         "--cpus=1",
         "--security-opt=no-new-privileges",

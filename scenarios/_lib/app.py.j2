@@ -1,0 +1,38 @@
+"""{{ description }}: a small HTTP service."""
+
+import http.server
+import os
+import sys
+
+PORT = int(sys.argv[1])
+{% if env_var is defined %}
+UPSTREAM = os.environ["{{ env_var }}"]
+{% endif %}
+{% if data_dir is defined %}
+DATA_DIR = "{{ data_dir }}"
+state = os.path.join(DATA_DIR, "state")
+with open(state + ".tmp", "w") as f:
+    f.write(f"{os.getpid()}\n")
+os.replace(state + ".tmp", state)
+with open(os.path.join(DATA_DIR, "logs", "app.log"), "a") as log:
+    log.write(f"started pid {os.getpid()}\n")
+{% endif %}
+{% if cache_mb is defined %}
+CACHE = b"\x01" * ({{ cache_mb }} * 1024 * 1024)
+{% endif %}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"{{ service }} ok\n"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+print(f"{{ service }}: listening on port {PORT}", flush=True)
+http.server.HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

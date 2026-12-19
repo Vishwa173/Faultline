@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's|^Type=notify$|Type={{ fixed_type }}|' /etc/systemd/system/{{ service }}.service
+systemctl daemon-reload
+systemctl restart {{ service | sh }}.service

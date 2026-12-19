@@ -124,6 +124,9 @@ class SandboxSpec:
             "--systemd=always",
             f"--network={self.network}",
             f"--memory={self.memory}",
+            # Swap equal to memory means no swap: a memory limit set inside the container then
+            # ends in an OOM kill, as on a server without swap, instead of swapping to the host.
+            f"--memory-swap={self.memory}",
             f"--pids-limit={self.pids_limit}",
             f"--cpus={self.cpus:g}",
             # setuid programs (su, sudo) cannot raise privileges; systemd starts services as

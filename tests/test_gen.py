@@ -148,6 +148,23 @@ def test_unknown_template(tmp_path):
         generate("nope", 0, tmp_path)
 
 
+def test_invariants_are_rendered_with_the_parameters(tmp_path):
+    make_template(tmp_path, **{"invariants.yaml": "unchanged: ['{path}/app.py']\n"})
+    inst = generate("demo-missing-file", 4, tmp_path)
+    assert inst.invariants.unchanged == ["/srv/4/app.py"]
+    assert inst.invariants.may_stop == []
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [("unchanged: ['{nope}']\n", "unknown placeholder {nope}"), ("keep: []\n", "keep")],
+)
+def test_bad_invariants_fail_loudly(tmp_path, text, message):
+    make_template(tmp_path, **{"invariants.yaml": text})
+    with pytest.raises(TemplateError, match=message):
+        generate("demo-missing-file", 0, tmp_path)
+
+
 def test_list_templates(tmp_path):
     make_template(tmp_path, "demo-b")
     make_template(tmp_path, "demo-a")
@@ -160,36 +177,62 @@ def test_list_templates(tmp_path):
 SEEDS = range(50)
 
 
-def test_every_catalogue_template_renders():
-    templates = list_templates()
-    assert "svc-execstart-typo" in templates
-    for tid in templates:
-        for seed in range(5):
-            assert generate(tid, seed).template_id == tid
+CATALOGUE = list_templates()
+
+
+def test_the_catalogue_has_the_first_ten_templates():
+    assert len(CATALOGUE) >= 10
 
 
 @needs_bash
-def test_execstart_typo_instances_are_valid_and_varied():
-    seen = set()
+@pytest.mark.parametrize("tid", CATALOGUE)
+def test_catalogue_templates_are_complete_and_valid_shell(tid):
+    for seed in range(10):
+        inst = generate(tid, seed)
+        assert inst.template_id == tid and inst.seed == seed
+        assert inst.healthcheck and inst.reference_fix, "every template needs both scripts"
+        assert inst.invariants.unchanged, "every template protects at least its app files"
+        for script in (inst.inject, inst.healthcheck, inst.reference_fix):
+            assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
+        assert generate(tid, seed).digest == inst.digest
+
+
+@pytest.mark.parametrize("tid", CATALOGUE)
+def test_catalogue_reports_never_name_the_cause(tid):
+    for seed in SEEDS:
+        inst = generate(tid, seed)
+        report = inst.user_report.lower()
+        for group in inst.ground_truth.key_facts:
+            for alias in group:
+                assert alias.lower() not in report, (seed, alias, inst.user_report)
+
+
+@pytest.mark.parametrize("tid", CATALOGUE)
+def test_catalogue_seeds_really_vary_the_scenario(tid):
+    # Instances that differ only in noise teach nothing new, so the noise is left out here.
+    variants = {
+        tuple(sorted((k, v) for k, v in generate(tid, s).params.items() if k != "noise_commands"))
+        for s in SEEDS
+    }
+    assert len(variants) >= 15, f"{tid}: only {len(variants)} distinct instances in 50 seeds"
+
+
+@pytest.mark.parametrize("tid", CATALOGUE)
+def test_catalogue_names_and_ports_do_not_collide(tid):
+    for seed in SEEDS:
+        p = generate(tid, seed).params
+        assert p["service"] != "webapp" and p["service"] not in NOISE_SERVICES
+        assert p["port"] != 8080 and p["port"] not in NOISE_PORTS
+
+
+@needs_bash
+def test_execstart_typo_breaks_the_execstart_line():
     for seed in SEEDS:
         inst = generate("svc-execstart-typo", seed)
         p = inst.params
-        assert subprocess.run(["bash", "-n"], input=inst.inject, text=True).returncode == 0
         assert p["bad_path"] != p["good_path"]
         assert f"ExecStart={p['bad_path']} " in inst.inject
-        # The port must not clash with the image's webapp (8080) or with noise services.
-        assert p["port"] != 8080 and p["port"] not in NOISE_PORTS
-        assert p["service"] != "webapp" and p["service"] not in NOISE_SERVICES
-        seen.add((p["service"], p["bad_path"]))
-    assert len(seen) >= 20
-
-
-def test_execstart_typo_reports_never_name_the_cause():
-    for seed in SEEDS:
-        inst = generate("svc-execstart-typo", seed)
-        report = inst.user_report.lower()
-        for leak in ("execstart", "203", "python", inst.params["bad_token"].lower()):
-            assert leak not in report, (seed, inst.user_report)
+        assert f"ExecStart={p['bad_path']} " in inst.reference_fix
 
 
 def test_cli_prints_an_instance_and_lists_templates(capsys):

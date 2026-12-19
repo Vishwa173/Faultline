@@ -3,18 +3,8 @@
 import random
 
 from faultline.bench.gen import Instance, noise_block, render
+from faultline.bench.params import web_service
 
-# "webapp" is taken by the image's own service, and 8080 is its port.
-SERVICES = {
-    "billing-api": "Billing API",
-    "metrics-agent": "Metrics collection agent",
-    "inventory": "Inventory service",
-    "notifier": "Notification dispatcher",
-    "auth-proxy": "Authentication proxy",
-    "orders": "Order intake service",
-}
-PORTS = (8000, 8081, 5000, 9090, 3000)
-APP_DIRS = ("/opt/{service}", "/srv/{service}", "/usr/local/lib/{service}")
 GOOD_PATH = "/usr/bin/python3"
 
 
@@ -36,16 +26,14 @@ def typo(path: str, rng: random.Random) -> tuple[str, str]:
 
 def generate(seed: int) -> Instance:
     rng = random.Random(seed)
-    service = rng.choice(sorted(SERVICES))
+    params = web_service(rng)
     bad_path, bad_token = typo(GOOD_PATH, rng)
-    params = {
-        "service": service,
-        "description": SERVICES[service],
-        "port": rng.choice(PORTS),
-        "app_dir": rng.choice(APP_DIRS).format(service=service),
+    params |= {
         "good_path": GOOD_PATH,
         "bad_path": bad_path,
         "bad_token": bad_token,
-        "noise_commands": noise_block(rng, level=rng.choice([1, 2, 3]), exclude=[service]),
+        "noise_commands": noise_block(
+            rng, level=rng.choice([1, 2, 3]), exclude=[params["service"]]
+        ),
     }
     return render("svc-execstart-typo", params, seed=seed, report_rng=rng)

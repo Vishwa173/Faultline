@@ -8,8 +8,11 @@ under ``scenarios/``:
       template.yaml          metadata, user reports and ground truth, with {placeholders}
       generator.py           optional: ``generate(seed) -> Instance``; picks the parameters
       inject.sh.j2           breaks the system; runs as root inside a fresh sandbox
-      healthcheck.sh.j2      optional: exits 0 iff the system is healthy
-      reference_fix.sh.j2    optional: a known-good fix, used by the scenario self-tests
+      healthcheck.sh.j2      exits 0 iff the system is healthy; run as root, never seen by the agent
+      reference_fix.sh.j2    a known-good fix, used by the scenario self-tests
+      invariants.yaml        what any fix must leave true (see graders/invariants.py)
+
+Scripts can include shared pieces from ``scenarios/_lib/``, e.g. ``{% include "_lib/app.py.j2" %}``.
 
 A ``(template, seed)`` pair always renders to the same instance, byte for byte: seeds are the unit
 of reproducibility, and every trace records both. Run ``python -m faultline.bench.gen ID --seed N``
@@ -34,6 +37,7 @@ import jinja2
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from faultline.bench.graders.invariants import Invariants
 from faultline.bench.noise import noise_block
 from faultline.executors.podman import DEFAULT_IMAGE
 
@@ -119,6 +123,7 @@ class Instance(_Strict):
     inject: str
     healthcheck: str | None = None
     reference_fix: str | None = None
+    invariants: Invariants = Invariants()
 
     @property
     def digest(self) -> str:
@@ -165,7 +170,8 @@ def _fill(text: str, params: dict[str, Any], where: str) -> str:
 @cache
 def _jinja(folder: Path) -> jinja2.Environment:
     env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(folder),
+        # The template's own folder first, then the scenarios folder for shared "_lib/..." files.
+        loader=jinja2.FileSystemLoader([folder, folder.parent]),
         # A missing parameter must fail the render, not silently become an empty string.
         undefined=jinja2.StrictUndefined,
         keep_trailing_newline=True,
@@ -209,6 +215,7 @@ def render(
             raise TemplateError(f"{template_id}/{filename}: {e}") from None
 
     return Instance(
+        invariants=_load_invariants(folder, params),
         template_id=template_id,
         seed=seed,
         title=meta.title,
@@ -225,6 +232,19 @@ def render(
         healthcheck=scripts["healthcheck"],
         reference_fix=scripts["reference_fix"],
     )
+
+
+def _load_invariants(folder: Path, params: dict[str, Any]) -> Invariants:
+    path = folder / "invariants.yaml"
+    if not path.is_file():
+        return Invariants()
+    where = f"{folder.name}/invariants.yaml"
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+        inv = Invariants.model_validate(raw)
+    except (yaml.YAMLError, ValidationError) as e:
+        raise TemplateError(f"{where}: {e}") from None
+    return Invariants(**{key: [_fill(v, params, where) for v in values] for key, values in inv})
 
 
 def _default_generate(template_id: str, seed: int) -> Instance:

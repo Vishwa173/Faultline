@@ -1,0 +1,24 @@
+id: svc-env-var-missing
+title: "service crash-loops: a required variable is missing from its EnvironmentFile"
+category: systemd
+difficulty: medium
+split: train
+user_reports:
+  - "{service} keeps crashing since we tidied up its config."
+  - "{service} won't stay up. systemd gave up restarting it."
+  - "after editing the {service} settings this afternoon the service is down"
+ground_truth:
+  root_cause: >
+    {env_file} does not define {env_var} (the line reads `{bad_line}`), so app.py
+    exits with KeyError: '{env_var}' at start and the unit crash-loops until
+    systemd's start limit is hit.
+  key_facts:
+    - ["{env_var}"]
+    - ["{env_file}", "{service}.env", "EnvironmentFile"]
+  distractors:
+    - "port already in use"
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [service, environment, crash-loop]

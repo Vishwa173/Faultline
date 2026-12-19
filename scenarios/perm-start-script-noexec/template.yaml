@@ -1,0 +1,23 @@
+id: perm-start-script-noexec
+title: "service fails: its start script lost the execute bit (203/EXEC)"
+category: permissions
+difficulty: easy
+split: train
+user_reports:
+  - "{service} won't start after we redeployed its scripts from the repo."
+  - "I copied the new {service} start script into place and now the service is dead."
+  - "{service} fails to start since the deploy this morning, nothing in the app logs"
+ground_truth:
+  root_cause: >
+    {script} has mode {bad_mode} and is not executable, so systemd cannot execute
+    ExecStart (Permission denied, 203/EXEC). It needs chmod +x (e.g. 0755).
+  key_facts:
+    - ["{script}", "{script_name}"]
+    - ["executable", "execute", "+x", "755", "exec bit", "permission denied", "mode"]
+  distractors:
+    - "port already in use"
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [permissions, exec, beginner]

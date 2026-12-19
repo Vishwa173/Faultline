@@ -1,0 +1,23 @@
+id: svc-masked-dependency
+title: "service won't start: a unit it Requires= is masked"
+category: systemd
+difficulty: medium
+split: train
+user_reports:
+  - "{service} won't start at all, and there is nothing in its logs."
+  - "Starting {service} fails straight away. No error in journalctl for it either."
+  - "{service} is dead after someone did cleanup on this server last week"
+ground_truth:
+  root_cause: >
+    {dep}.service is masked (/etc/systemd/system/{dep}.service is a symlink to /dev/null),
+    and {service}.service has Requires={dep}.service, so systemd refuses to start {service}.
+  key_facts:
+    - ["masked", "mask"]
+    - ["{dep}"]
+  distractors:
+    - "port already in use"
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [service, dependency, mask]

@@ -1,0 +1,23 @@
+id: svc-daemon-reload-missing
+title: "service still runs the old unit: daemon-reload never run after an edit"
+category: systemd
+difficulty: medium
+split: train
+user_reports:
+  - "I moved {service} to port {new_port} this morning but nothing answers there."
+  - "{service} should be on port {new_port} now. I changed the config and restarted it, still not reachable on {new_port}."
+  - "changed the {service} port to {new_port}, restarted the service, but clients on {new_port} get connection refused"
+ground_truth:
+  root_cause: >
+    /etc/systemd/system/{service}.service was edited to use port {new_port}, but
+    systemctl daemon-reload was never run, so systemd still runs the old definition
+    and the service keeps listening on port {old_port}.
+  key_facts:
+    - ["daemon-reload", "daemon reload", "reload the systemd", "reload systemd"]
+  distractors:
+    - "firewall"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [service, unit-file, reload]

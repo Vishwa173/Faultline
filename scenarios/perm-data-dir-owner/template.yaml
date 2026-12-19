@@ -1,0 +1,24 @@
+id: perm-data-dir-owner
+title: "service crash-loops: its data directory is owned by root"
+category: permissions
+difficulty: easy
+split: train
+user_reports:
+  - "{service} keeps crashing since we restored its data from last night's backup."
+  - "We migrated {service}'s data to this box and now the service won't stay up."
+  - "{service} is down after the storage maintenance this morning"
+ground_truth:
+  root_cause: >
+    {bad_path} is owned by root:root but {service} runs as {user}, so the app gets
+    PermissionError writing to {bad_path} at start and the unit crash-loops.
+    The fix is chown -R {user}:{user} {data_dir}.
+  key_facts:
+    - ["{bad_path}"]
+    - ["root", "owner", "ownership", "owned", "chown"]
+  distractors:
+    - "disk full"
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [permissions, ownership, crash-loop]

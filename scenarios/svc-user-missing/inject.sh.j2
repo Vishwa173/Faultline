@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# The service gets a dedicated user and data directory, but its unit names the user wrongly.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ user | sh }}
+install -d -m 0755 {{ app_dir | sh }}
+install -d -m 0750 -o {{ user | sh }} -g {{ user | sh }} {{ data_dir | sh }} {{ data_dir | sh }}/logs
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ bad_user }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

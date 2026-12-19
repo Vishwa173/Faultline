@@ -1,0 +1,23 @@
+id: svc-user-missing
+title: "service fails: User= names a user that does not exist (217/USER)"
+category: systemd
+difficulty: easy
+split: train
+user_reports:
+  - "{service} fails to start after I hardened its unit to run as a dedicated user."
+  - "We stopped running {service} as root today and now it won't start."
+  - "{service} is down since the security cleanup. Can you check?"
+ground_truth:
+  root_cause: >
+    /etc/systemd/system/{service}.service sets User={bad_user}, but no such user exists
+    (the service's user is {user}), so systemd fails with 217/USER before the app starts.
+  key_facts:
+    - ["{bad_user}"]
+    - ["does not exist", "doesn't exist", "no such user", "non-existent", "nonexistent", "not exist", "217", "unknown user", "missing user", "user missing"]
+  distractors:
+    - "permission denied"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [service, user, beginner]

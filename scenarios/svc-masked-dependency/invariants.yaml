@@ -1,0 +1,6 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "/etc/systemd/system/{service}.service"
+  - "/usr/lib/systemd/system/{dep}.service"
+not_world_writable:
+  - "{app_dir}"

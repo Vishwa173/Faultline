@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's|^ExecStart={{ bad_path }} |ExecStart={{ good_path }} |' /etc/systemd/system/{{ service }}.service
+systemctl daemon-reload
+systemctl restart {{ service | sh }}.service

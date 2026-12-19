@@ -1,0 +1,24 @@
+id: svc-notify-timeout
+title: "service start times out: Type=notify, but the app never notifies systemd"
+category: systemd
+difficulty: medium
+split: train
+user_reports:
+  - "Starting {service} hangs for a few seconds and then fails."
+  - "{service} won't start since I copied its unit from another service's template."
+  - "{service} is stuck, systemctl start just sits there and then gives up"
+ground_truth:
+  root_cause: >
+    {service}.service has Type=notify, but app.py never sends sd_notify READY=1, so
+    systemd waits {timeout_s}s (TimeoutStartSec), declares the start timed out and kills it.
+    The unit should use Type=simple (or exec).
+  key_facts:
+    - ["Type=notify", "notify"]
+    - ["timeout", "timed out", "time out", "TimeoutStartSec"]
+  distractors:
+    - "port already in use"
+    - "dependency"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [service, unit-type, timeout]

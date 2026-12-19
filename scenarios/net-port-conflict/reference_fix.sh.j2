@@ -1,0 +1,4 @@
+set -euo pipefail
+systemctl disable --now {{ squatter | sh }}.service
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service
