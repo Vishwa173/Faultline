@@ -5,7 +5,8 @@ from typer.testing import CliRunner
 from faultline import cli
 from faultline.backends import ModelResponse, ToolCall, Usage
 from faultline.backends.gemini import GEMINI_DEFAULT_MODEL, GEMINI_URL
-from faultline.executors import ExecutorError
+from faultline.bench.gen import generate
+from faultline.executors import ExecResult, ExecutorError
 from faultline.executors.podman import StartupTiming
 from faultline.tracing import read_trace
 
@@ -79,7 +80,7 @@ def test_container_and_image_are_exclusive():
         cli.app, ["diagnose", "x", "--container", "a", "--image", "b", "--no-trace"]
     )
     assert result.exit_code == 1
-    assert "not both" in result.stderr
+    assert "only one of" in result.stderr
 
 
 class FakeSandbox:
@@ -96,6 +97,19 @@ class FakeSandbox:
 
     def __exit__(self, *exc):
         self.removed = True
+
+    inject_result = ExecResult("", "", 0)
+
+    def executor(self, user="faultline"):
+        self.scripts: list[tuple[str | None, list[str]]] = getattr(self, "scripts", [])
+        box = self
+
+        class Root:
+            def run(self, argv, timeout):
+                box.scripts.append((user, argv))
+                return box.inject_result
+
+        return Root()
 
 
 class FakePodman:
@@ -142,3 +156,79 @@ def test_a_failed_sandbox_start_leaves_no_empty_trace(tmp_path, monkeypatch):
     assert result.exit_code == 1
     assert "image not known" in result.stderr
     assert list(tmp_path.glob("*.jsonl")) == []
+
+
+class SymptomBackend(OneAnswerBackend):
+    symptoms: list[str] = []
+
+    def complete(self, messages, tools=None):
+        SymptomBackend.symptoms.append(messages[-1]["content"])
+        return super().complete(messages, tools)
+
+
+def run_scenario(tmp_path, monkeypatch, *args, sandbox=FakeSandbox):
+    monkeypatch.setattr(cli, "OpenAICompatBackend", SymptomBackend)
+    monkeypatch.setattr(cli, "Sandbox", sandbox)
+    monkeypatch.setattr(cli, "PodmanExecutor", FakePodman)
+    FakeSandbox.instances, SymptomBackend.symptoms = [], []
+    return CliRunner().invoke(
+        cli.app,
+        ["diagnose", "--scenario", "svc-execstart-typo", "--trace-dir", str(tmp_path), *args],
+    )
+
+
+def test_scenario_injects_as_root_and_uses_its_report(tmp_path, monkeypatch):
+    inst = generate("svc-execstart-typo", 4)
+    result = run_scenario(tmp_path, monkeypatch, "--seed", "4")
+    assert result.exit_code == 0, result.output
+    (box,) = FakeSandbox.instances
+    assert box.scripts == [(None, ["bash", "-c", inst.inject])]
+    assert box.removed
+    assert inst.user_report in SymptomBackend.symptoms[0]
+    # The ground truth is printed for the human after the run, never sent to the model.
+    assert "Ground truth: svc-execstart-typo seed 4" in result.stderr
+    assert inst.params["bad_path"] not in "".join(SymptomBackend.symptoms)
+    (trace,) = tmp_path.glob("*.jsonl")
+    event = next(e for e in read_trace(trace) if e["event"] == "scenario")
+    assert (event["template_id"], event["seed"], event["split"], event["digest"]) == (
+        "svc-execstart-typo",
+        4,
+        "train",
+        inst.digest,
+    )
+
+
+class FailingInjectSandbox(FakeSandbox):
+    inject_result = ExecResult("", "useradd: failure\n", 1)
+
+
+def test_a_failed_injection_stops_before_the_agent(tmp_path, monkeypatch):
+    result = run_scenario(tmp_path, monkeypatch, sandbox=FailingInjectSandbox)
+    assert result.exit_code == 1
+    assert "injecting svc-execstart-typo failed: useradd: failure" in result.stderr
+    assert SymptomBackend.symptoms == []
+    # The trace records the sandbox start, and that no agent run followed.
+    (trace,) = tmp_path.glob("*.jsonl")
+    assert not any(e["event"] == "run_start" for e in read_trace(trace))
+
+
+def test_test_split_scenarios_need_allow_test(tmp_path, monkeypatch):
+    held_out = generate("svc-execstart-typo", 0).model_copy(update={"split": "test"})
+    monkeypatch.setattr(cli, "generate", lambda tid, seed: held_out)
+    result = run_scenario(tmp_path, monkeypatch)
+    assert result.exit_code == 1
+    assert "test split" in result.stderr
+    assert run_scenario(tmp_path, monkeypatch, "--allow-test", "-q").exit_code == 0
+
+
+def test_unknown_scenario(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "OpenAICompatBackend", SymptomBackend)
+    result = CliRunner().invoke(cli.app, ["diagnose", "--scenario", "nope", "--no-trace"])
+    assert result.exit_code == 1
+    assert "no template 'nope'" in result.stderr
+
+
+def test_a_symptom_or_scenario_is_required():
+    result = CliRunner().invoke(cli.app, ["diagnose", "--no-trace"])
+    assert result.exit_code == 1
+    assert "give --scenario" in result.stderr

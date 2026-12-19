@@ -1,6 +1,7 @@
 """Command-line interface: ``faultline diagnose "symptom"``."""
 
 import os
+import time
 from contextlib import ExitStack
 from enum import StrEnum
 from pathlib import Path
@@ -20,6 +21,7 @@ from faultline.backends.gemini import (
     GEMINI_URL,
 )
 from faultline.backends.openai_compat import OLLAMA_URL, OpenAICompatBackend
+from faultline.bench.gen import Instance, TemplateError, generate
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
 from faultline.executors.podman import DEFAULT_IMAGE, PodmanExecutor, Sandbox, SandboxSpec
@@ -111,9 +113,33 @@ def _show_event(event: Event) -> None:
         console.print(Text(preview, "dim" if event["ok"] else "red"))
 
 
+def _inject(instance: Instance, sandbox: Sandbox, tracer: Tracer, quiet: bool) -> None:
+    """Break the sandbox with a scenario instance, as root, before the agent starts."""
+    t0 = time.monotonic()
+    result = sandbox.executor(user=None).run(["bash", "-c", instance.inject], timeout=120)
+    if result.returncode != 0:
+        detail = (result.stdout + result.stderr).strip()[-500:]
+        raise ExecutorError(f"injecting {instance.template_id} failed: {detail}")
+    tracer.emit(
+        "scenario",
+        template_id=instance.template_id,
+        seed=instance.seed,
+        split=instance.split,
+        digest=instance.digest,
+        inject_s=round(time.monotonic() - t0, 2),
+    )
+    if not quiet:
+        console.print(
+            Text(f"scenario {instance.template_id} seed {instance.seed}: injected", "dim")
+        )
+
+
 @app.command()
 def diagnose(
-    symptom: Annotated[str, typer.Argument(help="What is wrong, in plain words.")],
+    symptom: Annotated[
+        str | None,
+        typer.Argument(help="What is wrong, in plain words. Default with --scenario: its report."),
+    ] = None,
     provider: Annotated[
         Provider, typer.Option(help="Model provider: local Ollama, or Gemini (needs a key).")
     ] = Provider.ollama,
@@ -151,6 +177,21 @@ def diagnose(
     keep: Annotated[
         bool, typer.Option(help="Keep the sandbox container after the run, for inspection.")
     ] = False,
+    scenario: Annotated[
+        str | None,
+        typer.Option(
+            help="Break a fresh sandbox with this scenario template, then diagnose it; "
+            "the symptom defaults to the scenario's user report."
+        ),
+    ] = None,
+    seed: Annotated[int, typer.Option(help="Seed of the --scenario instance.")] = 0,
+    allow_test: Annotated[
+        bool,
+        typer.Option(
+            help="Allow a test-split scenario. Test results are for milestones only: looking "
+            "at them while developing leaks the test set into your decisions."
+        ),
+    ] = False,
     as_user: Annotated[
         str, typer.Option(help="User that runs the agent's commands in the container.")
     ] = "faultline",
@@ -159,8 +200,25 @@ def diagnose(
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only the answer.")] = False,
 ) -> None:
     """Diagnose a problem on this machine, or in a container, with read-only tools."""
-    if container and image:
-        console.print("[red]Give --container or --image, not both.[/red]")
+    if sum(x is not None for x in (container, image, scenario)) > 1:
+        console.print("[red]Give only one of --container, --image and --scenario.[/red]")
+        raise typer.Exit(1)
+    instance = None
+    if scenario:
+        try:
+            instance = generate(scenario, seed)
+        except TemplateError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(1) from None
+        if instance.split == "test" and not allow_test:
+            console.print(
+                f"[red]{scenario} is in the test split; pass --allow-test to run it.[/red]"
+            )
+            raise typer.Exit(1)
+        image = instance.image
+        symptom = symptom or instance.user_report
+    if not symptom:
+        console.print("[red]Describe the problem, or give --scenario.[/red]")
         raise typer.Exit(1)
     backend = _make_backend(provider, model, base_url, think, min_interval)
     cfg = AgentConfig(max_steps=max_steps, max_context_tokens=max_context_tokens, prompt_id=prompt)
@@ -185,6 +243,8 @@ def diagnose(
                         )
                     )
                 container = sandbox.name
+                if instance is not None:
+                    _inject(instance, sandbox, tracer, quiet)
             if container:
                 podman = PodmanExecutor(container, user=as_user)
                 podman.check()
@@ -200,6 +260,16 @@ def diagnose(
         if image and keep:
             console.print(f"Kept container {container}; remove it with: podman rm -f {container}")
 
+    if instance is not None and not quiet:
+        gt = instance.ground_truth
+        console.print(
+            Panel(
+                Text(f"{gt.root_cause}\n\nkey facts: {gt.key_facts}"),
+                title=f"Ground truth: {instance.template_id} seed {instance.seed} "
+                "(not shown to the agent)",
+                border_style="blue",
+            )
+        )
     if result.answer and quiet:
         typer.echo(result.answer)
     elif result.diagnosis:
