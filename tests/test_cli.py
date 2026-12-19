@@ -12,6 +12,7 @@ from faultline.tracing import read_trace
 
 REPORT = {
     "root_cause": "test cause",
+    "category": "systemd",
     "evidence": [{"source": "systemctl status x", "quote": "Active: failed"}],
     "fix": [],
     "verify": "systemctl is-active x",

@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from faultline.bench.graders.invariants import Invariants
 from faultline.bench.noise import noise_block
 from faultline.executors.podman import DEFAULT_IMAGE
+from faultline.schema import FaultCategory
 
 __all__ = [
     "Instance",
@@ -53,10 +54,9 @@ __all__ = [
 
 SCENARIOS_DIR = Path(__file__).resolve().parents[3] / "scenarios"
 
-Category = Literal[
-    "systemd", "filesystem", "permissions", "selinux", "network", "dns", "tls", "resources",
-    "packages", "scheduling", "time", "security", "log-replay",
-]  # fmt: skip
+# A scenario's category is one a diagnosis can name, or log-replay: recorded logs of a fault that
+# a container cannot reproduce, graded on the root cause alone.
+Category = Literal[FaultCategory, "log-replay"]
 Difficulty = Literal["easy", "medium", "hard"]
 # dev is not a split of templates: it is the train templates rendered with unseen seeds.
 Split = Literal["train", "test"]

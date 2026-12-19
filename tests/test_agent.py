@@ -70,6 +70,7 @@ def report(root_cause: str = "root cause: X", quote: str = "Active: failed", **c
     """Arguments for a valid submit_diagnosis call; ``changes`` override fields."""
     args = {
         "root_cause": root_cause,
+        "category": "systemd",
         "evidence": [{"source": "systemctl status sshd", "quote": quote}],
         "fix": [{"command": "systemctl restart sshd", "explanation": "restart it"}],
         "verify": "systemctl is-active sshd",

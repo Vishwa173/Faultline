@@ -161,6 +161,24 @@
             "minLength": 1,
             "type": "string"
           },
+          "category": {
+            "description": "The one area the root cause belongs to, e.g. systemd for a unit-file mistake, permissions for ownership or mode bits, resources for memory or CPU limits.",
+            "enum": [
+              "systemd",
+              "filesystem",
+              "permissions",
+              "selinux",
+              "network",
+              "dns",
+              "tls",
+              "resources",
+              "packages",
+              "scheduling",
+              "time",
+              "security"
+            ],
+            "type": "string"
+          },
           "evidence": {
             "description": "The lines that support the root cause, each quoted exactly from tool output.",
             "items": {
@@ -232,6 +250,7 @@
         },
         "required": [
           "root_cause",
+          "category",
           "evidence",
           "fix",
           "verify",

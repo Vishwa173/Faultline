@@ -9,6 +9,7 @@ from faultline.tools.submit import SubmitDiagnosis
 def valid(**changes) -> dict:
     args = {
         "root_cause": "  /etc/webapp/webapp.conf sets port = 80800, outside 0-65535.  ",
+        "category": "systemd",
         "evidence": [{"source": "/etc/webapp/webapp.conf:2", "quote": "port = 80800"}],
         "fix": [{"command": "sed -i 's/80800/8080/' /etc/webapp/webapp.conf", "explanation": "x"}],
         "verify": "systemctl is-active webapp",

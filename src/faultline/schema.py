@@ -15,6 +15,13 @@ from faultline.tools import ToolArgs
 MAX_EVIDENCE = 10
 MAX_FIX_STEPS = 10
 
+# The area a fault belongs to. A diagnosis names exactly one, which the rule grader compares with
+# the scenario's category: a single field cannot hedge across several causes.
+FaultCategory = Literal[
+    "systemd", "filesystem", "permissions", "selinux", "network", "dns", "tls", "resources",
+    "packages", "scheduling", "time", "security",
+]  # fmt: skip
+
 
 class Evidence(ToolArgs):
     source: str = Field(
@@ -45,6 +52,12 @@ class Diagnosis(ToolArgs):
             "resource at fault, not only the symptom."
         ),
     )
+    category: FaultCategory = Field(
+        description=(
+            "The one area the root cause belongs to, e.g. systemd for a unit-file mistake, "
+            "permissions for ownership or mode bits, resources for memory or CPU limits."
+        )
+    )
     evidence: list[Evidence] = Field(
         min_length=1,
         max_length=MAX_EVIDENCE,
@@ -66,7 +79,8 @@ class Diagnosis(ToolArgs):
 
     def to_markdown(self, grounded: list[bool] | None = None) -> str:
         """Render the report. ``grounded`` marks evidence not found in any tool output."""
-        lines = ["**Root cause:** " + self.root_cause, "", "**Evidence:**"]
+        lines = ["**Root cause:** " + self.root_cause, "", f"**Category:** {self.category}", ""]
+        lines.append("**Evidence:**")
         for i, item in enumerate(self.evidence):
             flag = "" if grounded is None or grounded[i] else " *(not found in tool output)*"
             lines.append(f"- `{item.source}`: {item.quote}{flag}")
