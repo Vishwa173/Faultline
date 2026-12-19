@@ -1,0 +1,24 @@
+id: svc-execstart-typo
+title: "service fails: typo in ExecStart path"
+category: systemd
+difficulty: easy
+split: train                      # train | test: fixed before any training; never changes
+user_reports:                     # one is picked per instance; vague, as real users write
+  - "My {service} service won't start since I edited its service file this morning."
+  - "{service} is down after I changed something in systemd. Help?"
+  - "after a config change the {service} app doesn't come up anymore"
+  - "{service} stopped working on this box. It was fine yesterday."
+ground_truth:
+  root_cause: >
+    ExecStart in /etc/systemd/system/{service}.service references {bad_path},
+    which does not exist (a typo for {good_path}), so systemd fails with 203/EXEC.
+  key_facts:                      # rule grader: ALL groups must match (any alias in a group)
+    - ["ExecStart"]
+    - ["{bad_token}"]
+  distractors:                    # plausible but wrong; naming one as the cause fails the run
+    - "port already in use"
+    - "dependency missing"
+grading:
+  verify_fix: true
+  max_steps: 15
+tags: [service, exec, beginner]

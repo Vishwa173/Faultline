@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Create a working service, then break it the way a human would: a typo in ExecStart.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+import http.server
+import socketserver
+
+socketserver.TCPServer(("", {{ port }}), http.server.SimpleHTTPRequestHandler).serve_forever()
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart={{ bad_path }} {{ app_dir }}/app.py
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service || true  # expected to fail
+{{ noise_commands }}

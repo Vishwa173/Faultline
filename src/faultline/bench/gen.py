@@ -1,0 +1,308 @@
+"""Scenario templates and their rendering into seeded instances.
+
+A template describes one fault type with parameters; an instance is a template rendered with one
+seed: a concrete service name, path, typo, user report and set of noise. Each template is a folder
+under ``scenarios/``:
+
+    scenarios/<id>/
+      template.yaml          metadata, user reports and ground truth, with {placeholders}
+      generator.py           optional: ``generate(seed) -> Instance``; picks the parameters
+      inject.sh.j2           breaks the system; runs as root inside a fresh sandbox
+      healthcheck.sh.j2      optional: exits 0 iff the system is healthy
+      reference_fix.sh.j2    optional: a known-good fix, used by the scenario self-tests
+
+A ``(template, seed)`` pair always renders to the same instance, byte for byte: seeds are the unit
+of reproducibility, and every trace records both. Run ``python -m faultline.bench.gen ID --seed N``
+to print one instance.
+"""
+
+import argparse
+import contextlib
+import contextvars
+import hashlib
+import importlib.util
+import random
+import shlex
+import sys
+from collections.abc import Iterator
+from functools import cache
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Literal
+
+import jinja2
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from faultline.bench.noise import noise_block
+from faultline.executors.podman import DEFAULT_IMAGE
+
+__all__ = ["Instance", "TemplateError", "generate", "list_templates", "noise_block", "render"]
+
+SCENARIOS_DIR = Path(__file__).resolve().parents[3] / "scenarios"
+
+Category = Literal[
+    "systemd", "filesystem", "permissions", "selinux", "network", "dns", "tls", "resources",
+    "packages", "scheduling", "time", "security", "log-replay",
+]  # fmt: skip
+Difficulty = Literal["easy", "medium", "hard"]
+# dev is not a split of templates: it is the train templates rendered with unseen seeds.
+Split = Literal["train", "test"]
+
+_SCRIPTS = ("inject", "healthcheck", "reference_fix")
+
+# The folder generate() is rendering from, so that a template's generator.py can call
+# render(template_id, ...) without knowing where its folder is.
+_scenarios_dir: contextvars.ContextVar[Path] = contextvars.ContextVar(
+    "scenarios_dir", default=SCENARIOS_DIR
+)
+
+
+class TemplateError(Exception):
+    """A template is malformed, or cannot be rendered with the given parameters."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class GroundTruth(_Strict):
+    root_cause: str = Field(min_length=1)
+    # The rule grader requires every group to match, by any one of its aliases.
+    key_facts: list[list[str]] = Field(min_length=1)
+    # Plausible but wrong causes: naming one as the root cause fails the run.
+    distractors: list[str] = []
+
+    @field_validator("key_facts")
+    @classmethod
+    def _groups_not_empty(cls, groups: list[list[str]]) -> list[list[str]]:
+        if any(not group or not all(alias.strip() for alias in group) for group in groups):
+            raise ValueError("every key_facts group needs at least one non-empty alias")
+        return groups
+
+
+class Grading(_Strict):
+    verify_fix: bool = True
+    max_steps: int = Field(default=15, ge=1)
+
+
+class TemplateMeta(_Strict):
+    """The contents of ``template.yaml``."""
+
+    id: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    title: str
+    category: Category
+    difficulty: Difficulty
+    split: Split
+    image: str = DEFAULT_IMAGE
+    user_reports: list[str] = Field(min_length=1)
+    ground_truth: GroundTruth
+    grading: Grading = Grading()
+    tags: list[str] = []
+
+
+class Instance(_Strict):
+    """One rendered scenario: everything the harness and graders need, and nothing random."""
+
+    template_id: str
+    seed: int
+    title: str
+    category: Category
+    difficulty: Difficulty
+    split: Split
+    image: str
+    user_report: str
+    ground_truth: GroundTruth
+    grading: Grading
+    tags: list[str]
+    params: dict[str, str | int]
+    inject: str
+    healthcheck: str | None = None
+    reference_fix: str | None = None
+
+    @property
+    def digest(self) -> str:
+        """SHA-256 of the whole instance: equal digests mean identical scenarios."""
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+
+def list_templates(scenarios_dir: Path | None = None) -> list[str]:
+    """IDs of every template folder, sorted."""
+    root = scenarios_dir or _scenarios_dir.get()
+    return sorted(p.parent.name for p in root.glob("*/template.yaml"))
+
+
+def load_template(template_id: str, scenarios_dir: Path | None = None) -> TemplateMeta:
+    folder = (scenarios_dir or _scenarios_dir.get()) / template_id
+    path = folder / "template.yaml"
+    try:
+        raw = yaml.safe_load(path.read_text())
+    except FileNotFoundError:
+        raise TemplateError(f"no template {template_id!r} (looked for {path})") from None
+    except yaml.YAMLError as e:
+        raise TemplateError(f"{path}: invalid YAML: {e}") from None
+    try:
+        meta = TemplateMeta.model_validate(raw)
+    except ValidationError as e:
+        raise TemplateError(f"{path}: {e}") from None
+    if meta.id != template_id:
+        raise TemplateError(f"{path}: id {meta.id!r} does not match its folder {template_id!r}")
+    if not (folder / "inject.sh.j2").is_file():
+        raise TemplateError(f"{folder}: inject.sh.j2 is missing")
+    return meta
+
+
+def _fill(text: str, params: dict[str, Any], where: str) -> str:
+    """Substitute ``{name}`` placeholders, failing loudly on an unknown name."""
+    try:
+        return text.format_map(params)
+    except KeyError as e:
+        raise TemplateError(f"{where}: unknown placeholder {{{e.args[0]}}}") from None
+    except (ValueError, IndexError) as e:
+        raise TemplateError(f"{where}: bad placeholder syntax in {text!r}: {e}") from None
+
+
+@cache
+def _jinja(folder: Path) -> jinja2.Environment:
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(folder),
+        # A missing parameter must fail the render, not silently become an empty string.
+        undefined=jinja2.StrictUndefined,
+        keep_trailing_newline=True,
+        autoescape=False,
+    )
+    # {{ value | sh }} quotes a value for the shell; use it for anything that is not a fixed word.
+    env.filters["sh"] = lambda value: shlex.quote(str(value))
+    return env
+
+
+def render(
+    template_id: str, params: dict[str, Any], seed: int, report_rng: random.Random
+) -> Instance:
+    """Render a template with chosen parameters; called by a template's ``generate``."""
+    root = _scenarios_dir.get()
+    meta = load_template(template_id, root)
+    folder = root / template_id
+    where = f"{template_id}/template.yaml"
+
+    report = report_rng.choice(meta.user_reports)
+    gt = meta.ground_truth
+    ground_truth = GroundTruth(
+        root_cause=" ".join(_fill(gt.root_cause, params, where).split()),
+        key_facts=[[_fill(a, params, where) for a in group] for group in gt.key_facts],
+        distractors=[_fill(d, params, where) for d in gt.distractors],
+    )
+    # Unused reports are checked too, so a broken one cannot hide until a rare seed picks it.
+    for text in meta.user_reports:
+        _fill(text, params, where)
+
+    env = _jinja(folder)
+    scripts: dict[str, str | None] = {}
+    for name in _SCRIPTS:
+        filename = f"{name}.sh.j2"
+        if not (folder / filename).is_file():
+            scripts[name] = None
+            continue
+        try:
+            scripts[name] = env.get_template(filename).render(**params)
+        except jinja2.TemplateError as e:
+            raise TemplateError(f"{template_id}/{filename}: {e}") from None
+
+    return Instance(
+        template_id=template_id,
+        seed=seed,
+        title=meta.title,
+        category=meta.category,
+        difficulty=meta.difficulty,
+        split=meta.split,
+        image=meta.image,
+        user_report=_fill(report, params, where),
+        ground_truth=ground_truth,
+        grading=meta.grading,
+        tags=meta.tags,
+        params=params,
+        inject=scripts["inject"] or "",
+        healthcheck=scripts["healthcheck"],
+        reference_fix=scripts["reference_fix"],
+    )
+
+
+def _default_generate(template_id: str, seed: int) -> Instance:
+    """For a template without generator.py: no parameters, only noise."""
+    rng = random.Random(seed)
+    params = {"noise_commands": noise_block(rng, level=rng.choice((1, 2, 3)))}
+    return render(template_id, params, seed=seed, report_rng=rng)
+
+
+@cache
+def _generator_module(path: Path) -> ModuleType:
+    name = "faultline_scenario_" + path.parent.name.replace("-", "_")
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise TemplateError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not callable(getattr(module, "generate", None)):
+        raise TemplateError(f"{path} has no generate(seed) function")
+    return module
+
+
+@contextlib.contextmanager
+def _rendering_from(root: Path) -> Iterator[None]:
+    token = _scenarios_dir.set(root)
+    try:
+        yield
+    finally:
+        _scenarios_dir.reset(token)
+
+
+def generate(template_id: str, seed: int, scenarios_dir: Path | None = None) -> Instance:
+    """Render ``template_id`` with ``seed``. The same pair always gives the same instance."""
+    root = scenarios_dir or _scenarios_dir.get()
+    load_template(template_id, root)
+    generator = root / template_id / "generator.py"
+    with _rendering_from(root):
+        if not generator.is_file():
+            return _default_generate(template_id, seed)
+        instance = _generator_module(generator).generate(seed)
+    if not isinstance(instance, Instance):
+        raise TemplateError(f"{generator}: generate() must return an Instance")
+    if (instance.template_id, instance.seed) != (template_id, seed):
+        raise TemplateError(
+            f"{generator}: generate({seed}) rendered {instance.template_id!r} seed {instance.seed}"
+        )
+    return instance
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Print one rendered scenario instance.")
+    parser.add_argument("template", nargs="?", help="template ID; omit to list templates")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--json", action="store_true", help="print the instance as JSON")
+    args = parser.parse_args(argv)
+    if not args.template:
+        print("\n".join(list_templates()))
+        return 0
+    try:
+        inst = generate(args.template, args.seed)
+    except TemplateError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(inst.model_dump_json(indent=2))
+        return 0
+    print(f"# {inst.template_id} seed={inst.seed} [{inst.category}/{inst.difficulty}/{inst.split}]")
+    print(f"# digest {inst.digest[:16]}")
+    print(f"\nUSER REPORT: {inst.user_report}")
+    print(f"ROOT CAUSE:  {inst.ground_truth.root_cause}")
+    print(f"KEY FACTS:   {inst.ground_truth.key_facts}")
+    print(f"\n--- inject.sh ---\n{inst.inject}", end="")
+    return 0
+
+
+if __name__ == "__main__":
+    # Run as a script, this file is ``__main__``, a second copy of the module whose Instance class
+    # differs from the one generators import; the imported module's main() avoids that mismatch.
+    from faultline.bench.gen import main as _main
+
+    raise SystemExit(_main())
