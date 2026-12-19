@@ -149,13 +149,17 @@ secret_values = st.text(
     st.text(max_size=40).filter(lambda t: "\n" not in t),
 )
 @example(key="password", separator="=", value="secret", context="")
+@example(key="secret", separator="=", value="secret", context="")
 def test_secret_assignments_never_survive_redaction(key, separator, value, context):
     text = f"{context}\n{key}{separator}{value}\n{context}"
     redacted, count = redact(text)
-    # Check the assignment line only: the surrounding text may contain the same characters.
-    # The markers are removed first, since a value such as "secret" can equal a marker label.
-    line = re.sub(r"\[REDACTED:[a-z_ -]+\]", "", redacted.split("\n")[1])
-    assert value not in line
+    # Check only what follows the key on the assignment line: the surrounding text and the key
+    # itself may contain the same characters (key "secret", value "secret"). The markers are
+    # removed first, since a value such as "secret" can equal a marker label.
+    line = redacted.split("\n")[1]
+    assert line.startswith(key)
+    assigned = re.sub(r"\[REDACTED:[a-z_ -]+\]", "", line[len(key) :])
+    assert value not in assigned
     assert count >= 1
 
 
