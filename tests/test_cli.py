@@ -3,7 +3,7 @@ import json
 from typer.testing import CliRunner
 
 from faultline import cli
-from faultline.backends import ModelResponse, ToolCall, Usage
+from faultline.backends import ModelResponse, ToolCall, Usage, factory
 from faultline.backends.gemini import GEMINI_DEFAULT_MODEL, GEMINI_URL
 from faultline.bench.gen import generate
 from faultline.executors import ExecResult, ExecutorError
@@ -30,7 +30,7 @@ class OneAnswerBackend:
 
 
 def test_diagnose_prints_the_report_and_writes_trace(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "OpenAICompatBackend", OneAnswerBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", OneAnswerBackend)
     result = CliRunner().invoke(
         cli.app, ["diagnose", "disk full", "--quiet", "--trace-dir", str(tmp_path)]
     )
@@ -52,7 +52,7 @@ class RecordingBackend(OneAnswerBackend):
 
 def test_gemini_provider_needs_a_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setattr(cli, "OpenAICompatBackend", RecordingBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", RecordingBackend)
     result = CliRunner().invoke(cli.app, ["diagnose", "x", "--provider", "gemini", "--no-trace"])
     assert result.exit_code == 1
     assert "GEMINI_API_KEY" in result.stderr
@@ -60,7 +60,7 @@ def test_gemini_provider_needs_a_key(monkeypatch):
 
 def test_provider_settings(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    monkeypatch.setattr(cli, "OpenAICompatBackend", RecordingBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", RecordingBackend)
     RecordingBackend.created = []
     for args in (["--provider", "gemini"], ["--provider", "gemini", "--no-think"], []):
         result = CliRunner().invoke(cli.app, ["diagnose", "x", "-q", "--no-trace", *args])
@@ -121,7 +121,7 @@ class FakePodman:
 
 
 def test_image_starts_a_sandbox_and_removes_it_after_the_run(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "OpenAICompatBackend", OneAnswerBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", OneAnswerBackend)
     monkeypatch.setattr(cli, "Sandbox", FakeSandbox)
     monkeypatch.setattr(cli, "PodmanExecutor", FakePodman)
     result = CliRunner().invoke(
@@ -148,7 +148,7 @@ class BrokenSandbox(FakeSandbox):
 
 
 def test_a_failed_sandbox_start_leaves_no_empty_trace(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "OpenAICompatBackend", OneAnswerBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", OneAnswerBackend)
     monkeypatch.setattr(cli, "Sandbox", BrokenSandbox)
     result = CliRunner().invoke(
         cli.app, ["diagnose", "x", "--image", "img", "--trace-dir", str(tmp_path)]
@@ -167,7 +167,7 @@ class SymptomBackend(OneAnswerBackend):
 
 
 def run_scenario(tmp_path, monkeypatch, *args, sandbox=FakeSandbox):
-    monkeypatch.setattr(cli, "OpenAICompatBackend", SymptomBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", SymptomBackend)
     monkeypatch.setattr(cli, "Sandbox", sandbox)
     monkeypatch.setattr(cli, "PodmanExecutor", FakePodman)
     FakeSandbox.instances, SymptomBackend.symptoms = [], []
@@ -222,7 +222,7 @@ def test_test_split_scenarios_need_allow_test(tmp_path, monkeypatch):
 
 
 def test_unknown_scenario(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "OpenAICompatBackend", SymptomBackend)
+    monkeypatch.setattr(factory, "OpenAICompatBackend", SymptomBackend)
     result = CliRunner().invoke(cli.app, ["diagnose", "--scenario", "nope", "--no-trace"])
     assert result.exit_code == 1
     assert "no template 'nope'" in result.stderr

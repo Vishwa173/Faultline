@@ -1,9 +1,7 @@
 """Command-line interface: ``faultline diagnose "symptom"``."""
 
-import os
 import time
 from contextlib import ExitStack
-from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -14,13 +12,8 @@ from rich.panel import Panel
 from rich.text import Text
 
 from faultline.agent import AgentConfig, run_agent
-from faultline.backends.gemini import (
-    GEMINI_DEFAULT_MODEL,
-    GEMINI_KEY_ENV,
-    GEMINI_MAX_RETRIES,
-    GEMINI_URL,
-)
-from faultline.backends.openai_compat import OLLAMA_URL, OpenAICompatBackend
+from faultline.backends.factory import BackendConfigError, Provider, make_backend
+from faultline.backends.openai_compat import OpenAICompatBackend
 from faultline.bench.gen import Instance, TemplateError, generate
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
@@ -33,12 +26,6 @@ app = typer.Typer(add_completion=False, no_args_is_help=True)
 console = Console(stderr=True)
 
 PREVIEW_LINES = 8
-OLLAMA_DEFAULT_MODEL = "qwen3.5:4b"
-
-
-class Provider(StrEnum):
-    ollama = "ollama"
-    gemini = "gemini"
 
 
 def _make_backend(
@@ -48,30 +35,11 @@ def _make_backend(
     think: bool | None,
     min_interval: float,
 ) -> OpenAICompatBackend:
-    if provider is Provider.gemini:
-        api_key = os.environ.get(GEMINI_KEY_ENV)
-        if not api_key:
-            console.print(f"[red]Set {GEMINI_KEY_ENV} to use Gemini.[/red]")
-            raise typer.Exit(1)
-        # Gemini 3 and later cannot turn reasoning off; "minimal" is the lowest level.
-        effort = {None: None, True: "high", False: "minimal"}[think]
-        return OpenAICompatBackend(
-            model or GEMINI_DEFAULT_MODEL,
-            base_url=base_url or GEMINI_URL,
-            api_key=api_key,
-            # Google advises the default temperature for Gemini 3 and later.
-            temperature=None,
-            reasoning_effort=effort,
-            max_retries=GEMINI_MAX_RETRIES,
-            min_interval_s=min_interval,
-        )
-    return OpenAICompatBackend(
-        model or OLLAMA_DEFAULT_MODEL,
-        base_url=base_url or OLLAMA_URL,
-        api_key=os.environ.get("FAULTLINE_API_KEY", "ollama"),
-        reasoning_effort=None if think else "none",
-        min_interval_s=min_interval,
-    )
+    try:
+        return make_backend(provider, model, base_url, think, min_interval)
+    except BackendConfigError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
 
 
 @app.callback()
