@@ -21,4 +21,5 @@ ground_truth:
 grading:
   verify_fix: true
   max_steps: 15
+  restart_unit: "{service}.service"
 tags: [permissions, ownership, crash-loop]

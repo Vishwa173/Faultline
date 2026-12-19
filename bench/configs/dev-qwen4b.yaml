@@ -1,0 +1,13 @@
+# Development runs of the local 4B model on the train templates.
+# Prompt and tool changes are judged on train/dev results like these, never on test.
+name: dev-qwen4b
+provider: ollama
+model: qwen3.5:4b
+think: false
+prompt: system_v2
+max_steps: 15
+max_context_tokens: 12000
+split: train
+seeds: "100"
+trials: 1
+parallel: 2

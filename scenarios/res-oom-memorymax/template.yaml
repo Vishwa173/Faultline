@@ -3,6 +3,7 @@ title: "service is OOM-killed at start: MemoryMax= is below what it needs"
 category: resources
 difficulty: medium
 split: train
+also_accepted_categories: [systemd]   # MemoryMax= lives in the unit file
 user_reports:
   - "{service} keeps dying right after it starts. It got bigger in the last release."
   - "Since we put resource limits on our services, {service} won't stay up."
@@ -20,4 +21,5 @@ ground_truth:
 grading:
   verify_fix: true
   max_steps: 15
+  restart_unit: "{service}.service"
 tags: [resources, memory, oom, cgroup]

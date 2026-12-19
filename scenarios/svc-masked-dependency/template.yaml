@@ -20,4 +20,5 @@ ground_truth:
 grading:
   verify_fix: true
   max_steps: 15
+  restart_unit: "{service}.service"
 tags: [service, dependency, mask]

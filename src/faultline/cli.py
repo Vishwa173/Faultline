@@ -258,3 +258,34 @@ def diagnose(
             summary += f" · trace: {tracer.path}"
         console.print(Text(summary, "dim"))
     raise typer.Exit(0 if result.answer else 2)
+
+
+@app.command()
+def bench(
+    config: Annotated[Path, typer.Argument(help="Benchmark config, e.g. bench/configs/x.yaml.")],
+    out: Annotated[
+        Path | None, typer.Option(help="Results folder. Default: runs/<config name>.")
+    ] = None,
+    limit: Annotated[
+        int | None, typer.Option(min=1, help="Run at most this many unfinished trials.")
+    ] = None,
+) -> None:
+    """Run the agent on a config's scenario instances and grade every run (resumable)."""
+    from faultline.bench import harness
+
+    try:
+        cfg = harness.load_config(config)
+        out_dir = out or harness.RUNS_DIR / cfg.name
+        results, errors = harness.run_bench(
+            cfg, out_dir, progress=lambda line: console.print(Text(line, "dim")), limit=limit
+        )
+    except (ValueError, TemplateError, BackendConfigError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    typer.echo(harness.summary(results))
+    if errors:
+        console.print(
+            f"[yellow]{len(errors)} trials hit infrastructure errors and were not recorded; "
+            "run the same command again to retry them.[/yellow]"
+        )
+        raise typer.Exit(1)

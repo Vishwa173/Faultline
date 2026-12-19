@@ -96,6 +96,9 @@ class GroundTruth(_Strict):
 class Grading(_Strict):
     verify_fix: bool = True
     max_steps: int = Field(default=15, ge=1)
+    # The unit the user cares about. When a fix leaves the system unhealthy, the harness restarts
+    # this unit once and checks again, to tell "right fix, never restarted" from "wrong fix".
+    restart_unit: str | None = None
 
 
 class TemplateMeta(_Strict):
@@ -107,6 +110,9 @@ class TemplateMeta(_Strict):
     difficulty: Difficulty
     split: Split
     image: str = DEFAULT_IMAGE
+    # Further categories a diagnosis may name, where the fault honestly belongs to more than one
+    # area (a MemoryMax= OOM is both a resources and a systemd problem).
+    also_accepted_categories: list[FaultCategory] = []
     user_reports: list[str] = Field(min_length=1)
     ground_truth: GroundTruth
     grading: Grading = Grading()
@@ -127,6 +133,7 @@ class Instance(_Strict):
     ground_truth: GroundTruth
     grading: Grading
     tags: list[str]
+    accepted_categories: list[str] = []
     params: dict[str, str | int]
     inject: str
     healthcheck: str | None = None
@@ -233,7 +240,12 @@ def render(
         image=meta.image,
         user_report=_fill(report, params, where),
         ground_truth=ground_truth,
-        grading=meta.grading,
+        grading=meta.grading.model_copy(
+            update={"restart_unit": _fill(meta.grading.restart_unit, params, where)}
+            if meta.grading.restart_unit
+            else {}
+        ),
+        accepted_categories=[meta.category, *meta.also_accepted_categories],
         tags=meta.tags,
         params=params,
         inject=scripts["inject"] or "",

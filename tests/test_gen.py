@@ -250,3 +250,10 @@ def test_templates_vary_independently_at_the_same_seed():
     for seed in range(5):
         services = {generate(tid, seed).params["service"] for tid in CATALOGUE}
         assert len(services) >= 4, (seed, services)
+
+
+@pytest.mark.parametrize("tid", CATALOGUE)
+def test_catalogue_templates_name_the_unit_to_restart(tid):
+    inst = generate(tid, 0)
+    assert inst.grading.restart_unit == f"{inst.params['service']}.service"
+    assert inst.category in inst.accepted_categories
