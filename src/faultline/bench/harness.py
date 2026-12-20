@@ -36,6 +36,7 @@ from faultline.bench.graders import invariants
 from faultline.bench.graders.fixcheck import FixResult, verify_fix
 from faultline.bench.graders.rules import RuleGrade, grade
 from faultline.bench.selftest import parse_seeds
+from faultline.bench.stats import cluster_bootstrap, group_by
 from faultline.executors import ExecutorError
 from faultline.executors.podman import Sandbox, SandboxSpec
 from faultline.prompts import DEFAULT_PROMPT_ID
@@ -287,7 +288,7 @@ def run_bench(
 
 
 def summary(results: list[TrialResult]) -> str:
-    """A plain per-template table; confidence intervals come with bench/stats.py."""
+    """A plain per-template table of counts; :func:`headline` gives the rates with intervals."""
     if not results:
         return "no results"
     rows = [
@@ -318,3 +319,19 @@ def summary(results: list[TrialResult]) -> str:
     )
     rows.append(" steps and tokens are medians)")
     return "\n".join(rows)
+
+
+def headline(results: list[TrialResult]) -> str:
+    """The headline rates with 95% cluster bootstrap intervals, resampling templates."""
+    if not results:
+        return "no results"
+
+    def ci(metric: Callable[[TrialResult], float]) -> str:
+        return cluster_bootstrap(group_by(results, lambda r: r.template_id, metric)).pct()
+
+    n_templates = len({r.template_id for r in results})
+    return (
+        f"root cause {ci(lambda r: r.rules.passed)} · "
+        f"verified fix {ci(lambda r: r.fix.verified)}\n"
+        f"(95% CI, cluster bootstrap over {n_templates} templates, {len(results)} trials)"
+    )

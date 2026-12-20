@@ -283,6 +283,7 @@ def bench(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(1) from None
     typer.echo(harness.summary(results))
+    typer.echo(harness.headline(results))
     if errors:
         console.print(
             f"[yellow]{len(errors)} trials hit infrastructure errors and were not recorded; "

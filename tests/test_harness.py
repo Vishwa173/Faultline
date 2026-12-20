@@ -181,6 +181,8 @@ def test_summary_table(tmp_path):
     table = harness.summary(results)
     assert "svc-execstart-typo" in table and "ALL" in table
     assert "4/4" in table.splitlines()[-3]
+    headline = harness.headline(results)
+    assert "root cause 100% [16, 100]" in headline and "2 templates, 4 trials" in headline
 
 
 def test_instances_follow_the_split():
