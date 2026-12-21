@@ -8,6 +8,6 @@ prompt: system_v2
 max_steps: 15
 max_context_tokens: 12000
 split: train
-seeds: "100"
+seeds: "100-101"
 trials: 1
 parallel: 2
