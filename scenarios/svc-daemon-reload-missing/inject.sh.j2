@@ -19,7 +19,8 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now {{ service | sh }}.service
+# Noise goes before the edit: its decoy services run daemon-reload, which would undo the fault.
+{{ noise_commands }}
 sed -i 's|app.py {{ old_port }}$|app.py {{ new_port }}|' /etc/systemd/system/{{ service }}.service
 # The admin restarts it, as the user says; without a reload the old definition starts again.
 systemctl restart {{ service | sh }}.service 2>/dev/null
-{{ noise_commands }}
