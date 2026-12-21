@@ -290,3 +290,135 @@ def bench(
             "run the same command again to retry them.[/yellow]"
         )
         raise typer.Exit(1)
+
+
+def _results_dir(config: Path) -> tuple[str, Path]:
+    from faultline.bench import harness
+
+    try:
+        cfg = harness.load_config(config)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    return cfg.name, harness.RUNS_DIR / cfg.name
+
+
+@app.command()
+def judge(
+    config: Annotated[Path, typer.Argument(help="The benchmark config whose runs to judge.")],
+    provider: Annotated[Provider, typer.Option(help="Judge model provider.")] = Provider.gemini,
+    model: Annotated[str | None, typer.Option(help="Judge model. Default: per provider.")] = None,
+    prompt: Annotated[str, typer.Option(help="Judge prompt version.")] = "judge_v1",
+    min_interval: Annotated[
+        float, typer.Option(min=0, help="Seconds between judge requests (rate limits).")
+    ] = 0.0,
+) -> None:
+    """Judge every finished trial of a config with an LLM, then report grader agreement."""
+    from faultline.bench import harness
+    from faultline.bench.graders.judge import judge_results
+    from faultline.bench.labels import agreement_report, labels_path, load_labels
+
+    name, out_dir = _results_dir(config)
+    backend = _make_backend(provider, model, None, None, min_interval)
+    judgements, errors = judge_results(
+        out_dir, backend, prompt, progress=lambda line: console.print(Text(line, "dim"))
+    )
+    results = harness.load_results(out_dir)
+    typer.echo(agreement_report(results, judgements, load_labels(labels_path(name))))
+    for e in errors:
+        console.print(f"[yellow]{e}[/yellow]")
+    if errors:
+        raise typer.Exit(1)
+
+
+def _show_case(result, inst: Instance, trace_dir: Path) -> None:
+    """Everything a labeller needs for one trial, and no grader's verdict."""
+    import json
+
+    console.rule(f"{result.template_id} seed {result.seed} trial {result.trial}")
+    console.print(Panel(inst.user_report, title="User report", title_align="left"))
+    trace = trace_dir / result.trace
+    if trace.exists():
+        for line in trace.read_text().splitlines():
+            event = json.loads(line)
+            if event.get("event") != "tool_call" or event.get("name") == "submit_diagnosis":
+                continue
+            args = event.get("arguments") or {}
+            shown = args.get("command") or args.get("path") or json.dumps(args)
+            mark = "" if event.get("ok", True) else " [red](rejected)[/red]"
+            console.print(f"  {event.get('step'):>2} {event.get('name')}: {shown}{mark}")
+            output = (event.get("output") or "").strip().splitlines()
+            for out in output[:PREVIEW_LINES]:
+                console.print(Text(f"       {out[:150]}", "dim"))
+            if len(output) > PREVIEW_LINES:
+                console.print(Text(f"       ... {len(output) - PREVIEW_LINES} more lines", "dim"))
+    gt = " ".join(inst.ground_truth.root_cause.split())
+    console.print(Panel(gt, title="Ground truth", title_align="left", border_style="green"))
+    d = result.diagnosis
+    if d is None:
+        console.print(Panel("(no diagnosis submitted)", title="Diagnosis", title_align="left"))
+        return
+    evidence = "\n".join(f'- {e["source"]}: "{e["quote"]}"' for e in d["evidence"])
+    body = f"{d['root_cause']}\n\ncategory: {d['category']}\n\nevidence:\n{evidence}"
+    console.print(Panel(body, title="Diagnosis", title_align="left", border_style="cyan"))
+
+
+@app.command()
+def label(
+    config: Annotated[Path, typer.Argument(help="The benchmark config whose runs to label.")],
+    n: Annotated[int, typer.Option(min=1, help="How many unlabelled trials to label.")] = 20,
+    seed: Annotated[int, typer.Option(help="Seed for the order trials are shown in.")] = 0,
+) -> None:
+    """Hand-label trials, blind to every grader: did the diagnosis name the right root cause?"""
+    from faultline.bench import harness
+    from faultline.bench.labels import (
+        Label,
+        append_label,
+        labels_path,
+        load_labels,
+        pick_unlabelled,
+    )
+
+    name, out_dir = _results_dir(config)
+    path = labels_path(name)
+    picked = pick_unlabelled(harness.load_results(out_dir), load_labels(path), n, seed)
+    if not picked:
+        console.print("Nothing left to label.")
+        return
+    console.print(
+        f"{len(picked)} trials to label into {path}. Pass: the diagnosis names the same root "
+        "cause as the ground truth (the fix does not matter). p = pass, f = fail, "
+        "s = skip, q = quit."
+    )
+    for i, r in enumerate(picked, 1):
+        try:
+            inst = generate(r.template_id, r.seed)
+        except TemplateError as e:
+            console.print(f"[yellow]skipped: {e}[/yellow]")
+            continue
+        if inst.digest != r.instance_digest:
+            console.print(f"[yellow]skipped {r.template_id} seed {r.seed}: template changed[/]")
+            continue
+        _show_case(r, inst, out_dir / r.template_id)
+        answer = typer.prompt(f"[{i}/{len(picked)}] verdict (p/f/s/q)").strip().lower()
+        while answer not in {"p", "f", "s", "q"}:
+            answer = typer.prompt("p, f, s or q").strip().lower()
+        if answer == "q":
+            break
+        if answer == "s":
+            continue
+        note = typer.prompt("note (optional)", default="", show_default=False)
+        append_label(
+            path,
+            Label(
+                config=name,
+                template_id=r.template_id,
+                seed=r.seed,
+                trial=r.trial,
+                instance_digest=r.instance_digest,
+                verdict="pass" if answer == "p" else "fail",
+                note=note.strip(),
+                root_cause=r.diagnosis["root_cause"] if r.diagnosis else None,
+            ),
+        )
+    console.print(f"{len(load_labels(path))} labels in {path}")
