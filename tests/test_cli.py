@@ -233,3 +233,24 @@ def test_a_symptom_or_scenario_is_required():
     result = CliRunner().invoke(cli.app, ["diagnose", "--no-trace"])
     assert result.exit_code == 1
     assert "give --scenario" in result.stderr
+
+
+def test_cleanup_asks_before_removing_and_removes_only_listed_sandboxes(monkeypatch):
+    from faultline.executors import podman
+
+    removed: list[list[str]] = []
+    monkeypatch.setattr(podman, "leftover_sandboxes", lambda: ["fl-a1", "fl-b2"])
+    monkeypatch.setattr(podman, "remove_sandboxes", lambda names: removed.append(names))
+    declined = CliRunner().invoke(cli.app, ["cleanup"], input="n\n")
+    assert declined.exit_code == 1 and removed == []
+    assert "fl-a1, fl-b2" in declined.output
+    accepted = CliRunner().invoke(cli.app, ["cleanup", "--yes"])
+    assert accepted.exit_code == 0 and removed == [["fl-a1", "fl-b2"]]
+
+
+def test_cleanup_with_nothing_left_over(monkeypatch):
+    from faultline.executors import podman
+
+    monkeypatch.setattr(podman, "leftover_sandboxes", list)
+    result = CliRunner().invoke(cli.app, ["cleanup"])
+    assert result.exit_code == 0 and "No sandboxes left over" in result.output

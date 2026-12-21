@@ -229,3 +229,34 @@ class Sandbox:
 
     def __exit__(self, *exc: object) -> None:
         self.remove()
+
+
+def leftover_sandboxes(podman: str = "podman", host: Executor | None = None) -> list[str]:
+    """Names of every sandbox container on this host, running or not.
+
+    A sandbox is removed when its ``with`` block exits, but killing the process (Ctrl+C on a
+    benchmark, ``kill``) skips that and leaves the container behind. Only containers carrying the
+    sandbox label are listed, so containers made by hand are never touched.
+    """
+    host = host or LocalExecutor()
+    result = host.run(
+        [podman, "ps", "--all", "--filter", f"label={SANDBOX_LABEL}=1", "--format", "{{.Names}}"],
+        timeout=30,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit code {result.returncode}"
+        raise ExecutorError(f"cannot list sandboxes: {detail}")
+    return sorted(line.strip() for line in result.stdout.splitlines() if line.strip())
+
+
+def remove_sandboxes(
+    names: list[str], podman: str = "podman", host: Executor | None = None
+) -> None:
+    """Remove the named containers at once, like :meth:`Sandbox.remove`."""
+    if not names:
+        return
+    host = host or LocalExecutor()
+    result = host.run([podman, "rm", "--force", "--time", "0", *names], timeout=120)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit code {result.returncode}"
+        raise ExecutorError(f"cannot remove sandboxes: {detail}")

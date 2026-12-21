@@ -422,3 +422,30 @@ def label(
             ),
         )
     console.print(f"{len(load_labels(path))} labels in {path}")
+
+
+@app.command()
+def cleanup(
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Remove without asking.")] = False,
+) -> None:
+    """Remove sandbox containers left behind by a killed run (Ctrl+C on bench or diagnose)."""
+    from faultline.executors.podman import leftover_sandboxes, remove_sandboxes
+
+    try:
+        names = leftover_sandboxes()
+    except ExecutorError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    if not names:
+        console.print("No sandboxes left over.")
+        return
+    console.print(f"{len(names)} sandbox(es): {', '.join(names)}")
+    console.print("[yellow]A benchmark or diagnose still running would lose its sandboxes.[/]")
+    if not yes and not typer.confirm("Remove them?"):
+        raise typer.Exit(1)
+    try:
+        remove_sandboxes(names)
+    except ExecutorError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    console.print(f"Removed {len(names)}.")

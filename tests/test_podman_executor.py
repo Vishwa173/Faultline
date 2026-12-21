@@ -6,7 +6,14 @@ import pytest
 
 from faultline.executors import ExecResult, ExecutorError
 from faultline.executors.local import LocalExecutor
-from faultline.executors.podman import SANDBOX_LABEL, PodmanExecutor, Sandbox, SandboxSpec
+from faultline.executors.podman import (
+    SANDBOX_LABEL,
+    PodmanExecutor,
+    Sandbox,
+    SandboxSpec,
+    leftover_sandboxes,
+    remove_sandboxes,
+)
 
 
 class FakeHost:
@@ -242,3 +249,34 @@ def test_live_sandbox_boots_and_runs_commands_unprivileged():
         name = box.name
     gone = LocalExecutor().run(["podman", "container", "exists", name], 15)
     assert gone.returncode == 1
+
+
+class RecordingHost:
+    def __init__(self, listing: str = "", returncode: int = 0):
+        self.listing, self.returncode = listing, returncode
+        self.ran: list[list[str]] = []
+
+    def run(self, argv, timeout):
+        self.ran.append(argv)
+        if argv[1] == "ps":
+            return ExecResult(self.listing, "boom" if self.returncode else "", self.returncode)
+        return ExecResult("", "", 0)
+
+
+def test_leftover_sandboxes_are_found_by_their_label_only():
+    host = RecordingHost("fl-b2\nfl-a1\n\n")
+    assert leftover_sandboxes(host=host) == ["fl-a1", "fl-b2"]
+    assert f"label={SANDBOX_LABEL}=1" in host.ran[0] and "--all" in host.ran[0]
+
+
+def test_listing_failure_is_an_error():
+    with pytest.raises(ExecutorError, match="cannot list sandboxes: boom"):
+        leftover_sandboxes(host=RecordingHost(returncode=125))
+
+
+def test_remove_sandboxes_forces_removal_and_skips_an_empty_list():
+    host = RecordingHost()
+    remove_sandboxes([], host=host)
+    assert host.ran == []
+    remove_sandboxes(["fl-a1", "fl-b2"], host=host)
+    assert host.ran == [["podman", "rm", "--force", "--time", "0", "fl-a1", "fl-b2"]]
