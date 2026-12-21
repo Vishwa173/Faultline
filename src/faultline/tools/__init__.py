@@ -66,6 +66,18 @@ def format_validation_errors(error: ValidationError) -> str:
     return "invalid arguments: " + "; ".join(problems)
 
 
+def function_schema(name: str, description: str, args: type[BaseModel]) -> dict[str, Any]:
+    """A tool definition in the OpenAI function-calling format, built from a Pydantic model."""
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": _strip_titles(_inline_refs(args.model_json_schema())),
+        },
+    }
+
+
 class Tool[A: ToolArgs]:
     name: ClassVar[str]
     description: ClassVar[str]
@@ -74,14 +86,7 @@ class Tool[A: ToolArgs]:
     @property
     def schema(self) -> dict[str, Any]:
         """The tool definition in the OpenAI function-calling format."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": _strip_titles(_inline_refs(self.Args.model_json_schema())),
-            },
-        }
+        return function_schema(self.name, self.description, self.Args)
 
     def run(self, args: dict[str, Any], executor: Executor) -> str:
         try:
