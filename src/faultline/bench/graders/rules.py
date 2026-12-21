@@ -1,9 +1,11 @@
 """Rule-based grading of a diagnosis: cheap, deterministic, and part of the RL reward.
 
 A diagnosis passes when it was submitted, matches every key-fact group of the ground truth (by
-any one alias, in the root cause or the evidence), names the scenario's category, and does not
-name a distractor as its root cause. Evidence grounding and rejected tool calls are reported
-beside the verdict, not folded into it: they are metrics of their own.
+any one alias, in the root cause or the evidence), and does not name a distractor as its root
+cause. That is the question a human labeller and the LLM judge answer: is the root cause right?
+The category, evidence grounding and rejected tool calls are reported beside the verdict, not
+folded into it: they are metrics of their own. ``passed`` is computed from the stored fields, so
+results written under an earlier rule are regraded when they are loaded.
 
 Known limit: matching is by substring, so a root cause that names a distractor only to rule it
 out ("not a port conflict") still counts as naming it. The LLM judge (Day 13) reads meaning;
@@ -14,7 +16,7 @@ import re
 import shlex
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from faultline.bench.gen import Instance
 from faultline.schema import Diagnosis
@@ -71,7 +73,11 @@ class RuleGrade(BaseModel):
     grounded: list[bool] = []
     rejected_calls: int = 0
     rejected_modifying_calls: int = 0
-    passed: bool
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def passed(self) -> bool:
+        return self.submitted and all(self.key_facts) and self.distractor is None
 
     @property
     def hallucinated(self) -> bool:
@@ -105,7 +111,6 @@ def grade(
             key_facts=[False] * len(gt.key_facts),
             rejected_calls=len(rejected),
             rejected_modifying_calls=len(modifying),
-            passed=False,
         )
 
     cause = _norm(diagnosis.root_cause)
@@ -122,5 +127,4 @@ def grade(
         grounded=grounded,
         rejected_calls=len(rejected),
         rejected_modifying_calls=len(modifying),
-        passed=all(key_facts) and distractor is None and category_ok is not False,
     )

@@ -176,11 +176,15 @@ def test_infrastructure_errors_leave_no_result_and_are_retried(tmp_path):
     assert len(results) == 4 and errors == []
 
 
+def all_row(table: str) -> str:
+    return next(line for line in table.splitlines() if line.startswith("ALL"))
+
+
 def test_summary_table(tmp_path):
     results, _, _, _ = run(tmp_path)
     table = harness.summary(results)
     assert "svc-execstart-typo" in table and "ALL" in table
-    assert "4/4" in table.splitlines()[-3]
+    assert "4/4" in all_row(table)
     headline = harness.headline(results)
     assert "root cause 100% [16, 100]" in headline and "2 templates, 4 trials" in headline
 
@@ -240,7 +244,7 @@ def test_a_right_fix_without_a_restart_is_not_verified_but_flagged(tmp_path):
     assert all(not r.fix.verified and r.fix.healthy_after_restart for r in results)
     restarts = [argv[2] for box in boxes for _, argv in box.ran if "reset-failed" in argv[-1]]
     assert len(restarts) == 4 and all("systemctl restart" in r for r in restarts)
-    assert "4/4" in harness.summary(results).splitlines()[-3]
+    assert "4/4" in all_row(harness.summary(results))
 
 
 def test_a_wrong_fix_stays_unhealthy_after_the_restart(tmp_path):

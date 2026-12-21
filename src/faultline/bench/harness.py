@@ -292,8 +292,8 @@ def summary(results: list[TrialResult]) -> str:
     if not results:
         return "no results"
     rows = [
-        f"{'template':<28} {'n':>3} {'root cause':>10} {'fix ok':>7} {'+restart':>8} "
-        f"{'steps':>6} {'tokens':>7}"
+        f"{'template':<28} {'n':>3} {'root cause':>10} {'category':>8} {'fix ok':>7} "
+        f"{'+restart':>8} {'steps':>6} {'tokens':>7}"
     ]
     by_template: dict[str, list[TrialResult]] = {}
     for r in results:
@@ -302,21 +302,23 @@ def summary(results: list[TrialResult]) -> str:
     def row(name: str, rs: list[TrialResult]) -> str:
         n = len(rs)
         rc = sum(r.rules.passed for r in rs)
+        cat = sum(r.rules.submitted and r.rules.category_ok is not False for r in rs)
         fx = sum(r.fix.verified for r in rs)
         # Verified, or healthy once the harness restarted the unit: "right fix, no restart".
         rs_ok = sum(r.fix.verified or bool(r.fix.healthy_after_restart) for r in rs)
         steps = sorted(r.steps for r in rs)[n // 2]
         tokens = sorted(r.prompt_tokens + r.completion_tokens for r in rs)[n // 2]
         return (
-            f"{name:<28} {n:>3} {rc:>6}/{n:<3} {fx:>3}/{n:<3} {rs_ok:>4}/{n:<3} "
+            f"{name:<28} {n:>3} {rc:>6}/{n:<3} {cat:>4}/{n:<3} {fx:>3}/{n:<3} {rs_ok:>4}/{n:<3} "
             f"{steps:>6} {tokens:>7}"
         )
 
     rows += [row(t, rs) for t, rs in sorted(by_template.items())]
     rows.append(row("ALL", results))
     rows.append(
-        "(+restart: fix verified, or healthy after one restart of the unit; diagnostic only."
+        "(category: right, or not graded for log-replay; +restart: fix verified, or healthy"
     )
+    rows.append(" after one restart of the unit, diagnostic only;")
     rows.append(" steps and tokens are medians)")
     return "\n".join(rows)
 

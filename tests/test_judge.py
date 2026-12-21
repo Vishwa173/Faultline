@@ -104,7 +104,7 @@ def result(inst, trial=0, passed=True, root_cause="x", digest=None) -> harness.T
         think=False, git_commit="c", image_id="i", stop_reason="submitted", steps=1,
         tool_calls=1, tool_errors=0, prompt_tokens=1, completion_tokens=1, agent_s=1, wall_s=1,
         diagnosis=diagnosis(root_cause), trace="t.jsonl",
-        rules=RuleGrade(submitted=True, key_facts=[passed], passed=passed),
+        rules=RuleGrade(submitted=True, key_facts=[passed]),
         fix=FixResult(attempted=False),
     )  # fmt: skip
 

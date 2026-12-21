@@ -3,7 +3,7 @@
 import pytest
 
 from faultline.bench.gen import generate, list_templates
-from faultline.bench.graders.rules import grade, is_state_modifying
+from faultline.bench.graders.rules import RuleGrade, grade, is_state_modifying
 from faultline.schema import Diagnosis
 
 INST = generate("svc-execstart-typo", 0)
@@ -56,9 +56,16 @@ def test_a_distractor_only_in_the_evidence_is_fine():
     assert grade(INST, d, [True], []).passed
 
 
-def test_the_wrong_category_fails():
+def test_the_wrong_category_is_reported_but_does_not_fail():
     g = grade(INST, diagnosis(f"ExecStart names {BAD}.", category="permissions"), [True], [])
-    assert g.category_ok is False and not g.passed
+    assert g.category_ok is False and g.passed
+
+
+def test_passed_is_recomputed_from_a_stored_grade():
+    stored = {"submitted": True, "key_facts": [True], "category_ok": False, "passed": False}
+    assert RuleGrade.model_validate(stored).passed
+    wrong = {**stored, "key_facts": [False], "passed": True}
+    assert RuleGrade.model_validate(wrong).passed is False
 
 
 def test_log_replay_scenarios_skip_the_category():
@@ -132,4 +139,4 @@ def test_a_template_can_accept_further_categories():
     facts = " ".join(group[0] for group in oom.ground_truth.key_facts)
     for category, ok in (("resources", True), ("systemd", True), ("filesystem", False)):
         g = grade(oom, diagnosis(facts, category=category), [True], [])
-        assert g.category_ok is ok and g.passed is ok
+        assert g.category_ok is ok and g.passed
