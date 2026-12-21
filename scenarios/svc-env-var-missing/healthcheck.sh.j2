@@ -1,2 +1,9 @@
 {% include "_lib/health.sh" %}
 healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+# The service must run with the right configuration, not just any: a made-up value or a file
+# rewritten without its other settings also lets the app start.
+pid=$(systemctl show -p MainPID --value {{ service | sh }}.service)
+environment=$(tr '\0' '\n' < "/proc/$pid/environ") || fail "cannot read the environment of pid $pid"
+for setting in {{ good_line | sh }} {{ kept_setting_0 | sh }} {{ kept_setting_1 | sh }}; do
+    grep -qxF -- "$setting" <<<"$environment" || fail "{{ service }}.service runs without $setting"
+done

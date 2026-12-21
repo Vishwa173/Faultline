@@ -33,6 +33,10 @@ def generate(seed: int) -> Instance:
         "bad_line": bad_line,
         "env_file": f"/etc/{params['service']}/{params['service']}.env",
         "env_lines": "\n".join(lines),
+        # The other settings must survive the fix: rewriting the file with only the variable
+        # makes the app start but loses its configuration.
+        "kept_setting_0": others[0],
+        "kept_setting_1": others[1],
         "noise_commands": noise_block(
             rng, level=rng.choice([1, 2, 3]), exclude=[params["service"]]
         ),
