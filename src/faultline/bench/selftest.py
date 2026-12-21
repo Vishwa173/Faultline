@@ -4,8 +4,10 @@ For one ``(template, seed)`` in a fresh sandbox:
 
 1. ``inject.sh`` runs and succeeds;
 2. the health check fails (the fault took effect);
-3. ``reference_fix.sh`` runs and succeeds;
-4. the health check passes, and every invariant holds.
+3. it still fails after the scenario's unit is restarted (the fault persists: a fix that only
+   restarts, or does nothing and lets the harness restart, cannot pass);
+4. ``reference_fix.sh`` runs and succeeds;
+5. the health check passes, and every invariant holds.
 
 A scenario that fails here would distort results, or worse, become a reward bug. Run it whenever a
 template, the base image or the noise library changes::
@@ -24,6 +26,7 @@ from typing import Protocol
 
 from faultline.bench.gen import Instance, TemplateError, generate, list_templates
 from faultline.bench.graders import invariants
+from faultline.bench.graders.fixcheck import restart_script
 from faultline.executors import ExecResult, Executor, ExecutorError
 from faultline.executors.podman import Sandbox, SandboxSpec
 
@@ -83,6 +86,11 @@ def selftest(inst: Instance, sandbox: SandboxFactory = _sandbox) -> SelfTestResu
             broken = _run(root, inst.healthcheck)
             if broken.returncode == 0:
                 return result("healthy after inject", "the fault did not take effect")
+            unit = inst.grading.restart_unit
+            if unit:
+                _run(root, restart_script(unit))
+                if _run(root, inst.healthcheck).returncode == 0:
+                    return result("healthy after restart", f"restarting {unit} undid the fault")
             fixed = _run(root, inst.reference_fix)
             if fixed.returncode != 0:
                 return result("reference fix failed", _output(fixed))

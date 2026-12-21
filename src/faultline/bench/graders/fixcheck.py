@@ -6,6 +6,9 @@ alter it, must pass, and every invariant must still hold. A fix that makes the s
 doing damage (chmod 777, replacing the app, stopping another service) is not verified.
 
 Every command runs even if an earlier one failed: the health check decides, not exit codes.
+A fix is the whole set of commands a human would run, so it must apply itself: a correct edit
+that never restarts the service is not verified. Whether one restart would have healed the system
+is recorded beside the verdict as a diagnostic, never counted.
 The commands are the agent's own text; they run only inside a disposable sandbox with no network.
 """
 
@@ -41,6 +44,12 @@ class FixResult(BaseModel):
     healthy_after_restart: bool | None = None
 
 
+def restart_script(unit: str) -> str:
+    """Clear a unit's start limit and restart it: what an administrator does after a change."""
+    quoted = shlex.quote(unit)
+    return f"systemctl reset-failed {quoted}; systemctl restart {quoted}"
+
+
 def verify_fix(
     root: Executor, inst: Instance, diagnosis: Diagnosis | None, before: invariants.Snapshot
 ) -> FixResult:
@@ -66,11 +75,7 @@ def verify_fix(
     )
     unit = inst.grading.restart_unit
     if not healthy and unit:
-        root.run(
-            ["bash", "-c", f"systemctl reset-failed {shlex.quote(unit)}; "
-             f"systemctl restart {shlex.quote(unit)}"],
-            timeout=COMMAND_TIMEOUT_S,
-        )  # fmt: skip
+        root.run(["bash", "-c", restart_script(unit)], timeout=COMMAND_TIMEOUT_S)
         again = root.run(["bash", "-c", inst.healthcheck], timeout=120)
         result.healthy_after_restart = again.returncode == 0
     return result

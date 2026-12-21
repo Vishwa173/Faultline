@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import pytest
 
 from faultline.bench.gen import generate, list_templates
+from faultline.bench.graders.fixcheck import restart_script
 from faultline.bench.graders.invariants import Invariants
 from faultline.bench.selftest import main, parse_seeds, selftest
 from faultline.executors import ExecResult, ExecutorError
@@ -17,11 +18,14 @@ OK, FAIL = ExecResult("", "", 0), ExecResult("", "UNHEALTHY: billing-api.service
 class ScriptedSystem:
     """Returns a fixed result for each scenario script, and a healthy state for invariants."""
 
-    def __init__(self, inject=OK, broken=FAIL, fix=OK, healthy=OK, services_after=None):
+    def __init__(
+        self, inject=OK, broken=FAIL, restarted=FAIL, fix=OK, healthy=OK, services_after=None
+    ):
         self.results = {
             INST.inject: [inject],
+            restart_script(INST.grading.restart_unit): [OK],
             INST.reference_fix: [fix],
-            INST.healthcheck: [broken, healthy],
+            INST.healthcheck: [broken, restarted, healthy],
         }
         self.services_after = services_after
         self.fixed = False
@@ -71,6 +75,7 @@ def test_a_good_scenario_passes_and_runs_its_scripts_as_root():
         (ScriptedSystem(inject=ExecResult("", "useradd: oops\n", 1)), "inject failed",
          "useradd: oops"),
         (ScriptedSystem(broken=OK), "healthy after inject", "did not take effect"),
+        (ScriptedSystem(restarted=OK), "healthy after restart", "undid the fault"),
         (ScriptedSystem(fix=ExecResult("", "sed: no such file\n", 4)), "reference fix failed",
          "sed: no such file"),
         (ScriptedSystem(healthy=FAIL), "unhealthy after fix", "UNHEALTHY"),
