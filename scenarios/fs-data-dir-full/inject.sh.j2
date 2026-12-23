@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The data directory is its own small filesystem (like a separate /var/lib volume). A large
+# leftover file fills it, so the service cannot write its state at start.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }}
+install -d -m 0755 -o {{ service | sh }} -g {{ service | sh }} {{ data_dir | sh }} {{ data_dir | sh }}/logs
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+systemctl stop {{ service | sh }}.service
+head -c 64M /dev/urandom > {{ junk_path | sh }} 2>/dev/null || true
+chown {{ service | sh }}: {{ junk_path | sh }}
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

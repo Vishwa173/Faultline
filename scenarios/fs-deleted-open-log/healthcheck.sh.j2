@@ -1,0 +1,5 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/health_more.sh" %}
+has_room {{ log_dir | sh }}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+wait_stable {{ shipper | sh }}.service

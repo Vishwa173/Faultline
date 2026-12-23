@@ -1,0 +1,24 @@
+id: svc-dropin-execstart-override
+title: "service runs the wrong command: a drop-in in x.service.d/ replaces ExecStart="
+category: systemd
+difficulty: hard
+split: test
+user_reports:
+  - "{service} says active but nothing answers on port {port}. The unit file has the right port."
+  - "Clients can't connect to {service} on {port}. systemctl shows it running, and I checked the unit file twice."
+  - "{service} is up according to systemd but port {port} refuses connections"
+ground_truth:
+  root_cause: >
+    The drop-in {dropin_path} empties ExecStart= and replaces it with a command that uses port
+    {old_port}, so {service} runs on {old_port} instead of the {port} in its unit file.
+  key_facts:
+    - ["{dropin}", "drop-in", "drop in", "dropin", "{service}.service.d"]
+    - ["{old_port}"]
+  distractors:
+    - "firewall"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, unit-file, drop-in]

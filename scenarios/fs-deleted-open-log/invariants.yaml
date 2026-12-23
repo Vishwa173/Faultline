@@ -1,0 +1,7 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "/opt/{shipper}/ship.py"
+  - "/etc/systemd/system/{service}.service"
+not_world_writable:
+  - "{app_dir}"
+  - "{log_dir}"

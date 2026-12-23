@@ -1,0 +1,6 @@
+{% include "_lib/health.sh" %}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+# The log must really be written, by the service's own user.
+[ "$(stat -c %U {{ log_file | sh }} 2>/dev/null)" = {{ service | sh }} ] \
+    || fail "{{ log_file }} is not written by {{ service }}"
+grep -q "started pid" {{ log_file | sh }} || fail "{{ log_file }} has no start entry"

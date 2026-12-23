@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The unit is right, but a drop-in left from an old migration empties ExecStart= and sets its
+# own, with the old port. The service is active, on the wrong port.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -d -m 0755 /etc/systemd/system/{{ service }}.service.d
+cat > {{ dropin_path | sh }} <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ old_port }}
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+{{ noise_commands }}

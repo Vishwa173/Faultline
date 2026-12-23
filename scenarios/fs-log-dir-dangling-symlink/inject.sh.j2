@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Logs were moved to a bigger disk, with a symlink left in /var/log. A cleanup removed the
+# target directory, so the symlink dangles and the service cannot open its log.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }}
+install -d -m 0755 -o {{ service | sh }} -g {{ service | sh }} {{ target | sh }}
+ln -s {{ target | sh }} {{ log_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+systemctl stop {{ service | sh }}.service
+rm -rf {{ target | sh }}  # the "cleanup"
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

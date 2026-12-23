@@ -1,0 +1,4 @@
+set -euo pipefail
+rm -f {{ dropin_path | sh }}
+systemctl daemon-reload
+systemctl restart {{ service | sh }}.service

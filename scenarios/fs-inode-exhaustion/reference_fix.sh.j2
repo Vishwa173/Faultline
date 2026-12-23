@@ -1,0 +1,4 @@
+set -euo pipefail
+find {{ clutter_dir | sh }} -mindepth 1 -delete
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

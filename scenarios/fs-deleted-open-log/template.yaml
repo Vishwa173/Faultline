@@ -1,0 +1,26 @@
+id: fs-deleted-open-log
+title: "disk full from a deleted log file that a process still holds open"
+category: filesystem
+difficulty: hard
+split: test
+tmpfs:
+  - {path: "/var/log/{service}", size: 8m}
+user_reports:
+  - "{service} can't write its log: no space left. I already deleted the big old log and df still says 100%."
+  - "{service} is down, disk full. We removed the old logs but the space never came back."
+  - "{service} won't start because its log disk is full, but du shows the directory is nearly empty."
+ground_truth:
+  root_cause: >
+    {old_log} was deleted but {shipper}.service still holds it open, so its space is not
+    freed and the filesystem holding {log_dir} stays full; {service} fails with "No space
+    left on device" when it writes {log_file}.
+  key_facts:
+    - ["deleted", "still open", "held open", "holds it open", "open file handle", "open handle"]
+    - ["{shipper}"]
+  distractors:
+    - "inode"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [filesystem, disk-full, lsof]

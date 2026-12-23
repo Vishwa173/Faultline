@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The log directory is its own small filesystem. A log shipper tails every log in it. Somebody
+# deleted the huge rotated log to free space, but the shipper still holds it open, so the space
+# is never released and the service cannot write its log.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }} /opt/{{ shipper | sh }}
+install -d -m 0755 -o {{ service | sh }} -g {{ service | sh }} {{ log_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /opt/{{ shipper }}/ship.py <<'APP'
+"""Ships every log in {{ log_dir }} to the central log store."""
+
+import glob
+import time
+
+files = [open(path, "rb") for path in sorted(glob.glob("{{ log_dir }}/*.log*"))]
+print("tailing", " ".join(f.name for f in files), flush=True)
+while True:
+    for f in files:
+        f.read()
+    time.sleep(5)
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/{{ shipper }}.service <<'UNIT'
+[Unit]
+Description=Log shipper for {{ log_dir }}
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/{{ shipper }}/ship.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+systemctl stop {{ service | sh }}.service
+head -c 64M /dev/urandom > {{ old_log | sh }} 2>/dev/null || true
+chown {{ service | sh }}: {{ old_log | sh }}
+systemctl enable --now {{ shipper | sh }}.service
+sleep 1
+rm -f {{ old_log | sh }}  # the "cleanup"
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

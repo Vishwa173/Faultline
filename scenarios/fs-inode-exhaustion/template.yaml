@@ -1,0 +1,26 @@
+id: fs-inode-exhaustion
+title: "writes fail with 'No space left on device' although df -h shows free space (inodes)"
+category: filesystem
+difficulty: hard
+split: train
+tmpfs:
+  - {path: "/var/lib/{service}", size: 16m, inodes: 256}
+user_reports:
+  - "{service} won't start: No space left on device. But df -h says the disk is mostly empty??"
+  - "{service} is down and says the disk is full, which it clearly isn't."
+  - "{service} fails at startup. There is plenty of free space, I checked."
+ground_truth:
+  root_cause: >
+    The filesystem holding {data_dir} has no free inodes: {clutter_dir} is full of stale tiny
+    files, so creating any new file fails with "No space left on device" while df -h still
+    shows free space.
+  key_facts:
+    - ["inode"]
+    - ["{clutter_dir}", "{clutter}"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [filesystem, inodes]

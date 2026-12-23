@@ -1,0 +1,4 @@
+set -euo pipefail
+install -d -m 0755 -o {{ service | sh }} -g {{ service | sh }} {{ target | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

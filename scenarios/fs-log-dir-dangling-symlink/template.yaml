@@ -1,0 +1,24 @@
+id: fs-log-dir-dangling-symlink
+title: "log directory is a dangling symlink after a cleanup"
+category: filesystem
+difficulty: medium
+split: train
+user_reports:
+  - "{service} stopped starting after last night's disk cleanup."
+  - "{service} is down since ops freed up some space on the box."
+  - "{service} fails on start with a file not found error, but nothing changed in its config."
+ground_truth:
+  root_cause: >
+    {log_dir} is a symlink to {target}, which the cleanup deleted, so the link dangles and
+    {service} fails with "No such file or directory" opening {log_file}.
+  key_facts:
+    - ["symlink", "symbolic link", "dangling", "broken link", "-> {target}"]
+    - ["{target}"]
+  distractors:
+    - "permission denied"
+    - "no space"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [filesystem, symlink, logs]

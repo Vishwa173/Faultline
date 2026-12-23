@@ -1,0 +1,26 @@
+id: fs-data-dir-full
+title: "service can't write its data: the filesystem under /var/lib is full"
+category: filesystem
+difficulty: easy
+split: train
+tmpfs:
+  - {path: "/var/lib/{service}", size: 4m}
+user_reports:
+  - "{service} crashed overnight and won't come back up."
+  - "{service} keeps failing to start since this morning, nothing was deployed."
+  - "{service} is down. Restarting it doesn't help."
+ground_truth:
+  root_cause: >
+    The filesystem holding {data_dir} is full: {junk_path} takes all of its space, so {service}
+    fails with "No space left on device" when it writes its state at start.
+  key_facts:
+    - ["{data_dir}", "{junk}"]
+    - ["no space", "full", "100%", "enospc", "out of space", "out of disk", "disk space"]
+  distractors:
+    - "inode"
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [filesystem, disk-full]
