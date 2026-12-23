@@ -1,0 +1,4 @@
+{% include "_lib/health.sh" %}
+# The hardening stays: /tmp must still be noexec.
+findmnt -no OPTIONS /tmp | tr , '\n' | grep -qx noexec || fail "/tmp is no longer noexec"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

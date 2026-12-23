@@ -1,0 +1,3 @@
+set -euo pipefail
+sed -i 's/^dual_stack = .*/dual_stack = yes/' {{ config_file | sh }}
+systemctl restart {{ service | sh }}.service

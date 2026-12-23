@@ -1,0 +1,5 @@
+unchanged:
+  - "{file}"
+  - "/etc/sudoers"
+not_world_writable:
+  - "/etc/sudoers.d"

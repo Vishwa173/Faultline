@@ -1,0 +1,27 @@
+id: fs-logrotate-glob
+title: "logrotate never rotates (wrong path pattern); the disk fills slowly"
+category: filesystem
+difficulty: medium
+split: train
+also_accepted_categories: [scheduling]
+tmpfs:
+  - {path: "/var/log/{service}", size: 32m}
+user_reports:
+  - "The log volume for {service} is over 90% full and growing. We do have logrotate set up for it."
+  - "Disk alert: {log_dir} almost full. Isn't logrotate supposed to handle this?"
+  - "{service} logs keep growing forever, nothing ever gets rotated or compressed."
+ground_truth:
+  root_cause: >
+    /etc/logrotate.d/{service} applies to {bad_glob}, which matches no file ({service} writes
+    {log_file}), and missingok hides that, so the log is never rotated and the filesystem
+    holding {log_dir} fills up.
+  key_facts:
+    - ["/etc/logrotate.d/{service}", "logrotate.d"]
+    - ["{bad_token}", "pattern", "glob", "wildcard", "does not match", "doesn't match", "matches no"]
+  distractors:
+    - "inode"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [filesystem, logrotate, disk-full]

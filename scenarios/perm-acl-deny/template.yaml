@@ -1,0 +1,24 @@
+id: perm-acl-deny
+title: "POSIX ACL denies access despite correct mode bits"
+category: permissions
+difficulty: hard
+split: train
+user_reports:
+  - "{service} fails with Permission denied reading its config, but the file is 644 and the directory 755."
+  - "{service} can't read its config file. Permissions look completely normal to me."
+  - "{service} is down since the lockdown script ran last night. I checked the file permissions, they're fine."
+ground_truth:
+  root_cause: >
+    A POSIX ACL entry (user:{service}:{acl_mode}) on {target} denies the {service} user,
+    overriding the normal mode bits, so {service} gets "Permission denied" reading
+    {config_file}; ls -l only shows it as a "+".
+  key_facts:
+    - ["acl", "access control list", "setfacl", "getfacl", "user:{service}"]
+    - ["{target}"]
+  distractors:
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [permissions, acl]

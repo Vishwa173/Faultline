@@ -1,0 +1,6 @@
+set -euo pipefail
+install -d -m 0755 /etc/systemd/system/{{ service }}.service.d
+printf '[Service]\nEnvironment=TMPDIR=/var/tmp\n' > /etc/systemd/system/{{ service }}.service.d/tmpdir.conf
+systemctl daemon-reload
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

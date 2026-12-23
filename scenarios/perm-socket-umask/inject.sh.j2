@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# The server listens on a Unix socket in its runtime directory; its client is in the server's
+# group. A hardening pass adds UMask={{ umask }} to the server's unit: the socket is created
+# without group write permission, and connecting to a Unix socket needs write permission.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+useradd --system --no-create-home --shell /sbin/nologin -G {{ service | sh }} {{ client | sh }}
+install -d -m 0755 {{ app_dir | sh }} /opt/{{ client | sh }}
+cat > {{ app_dir | sh }}/server.py <<'APP'
+"""{{ description }}: answers on a Unix socket."""
+
+import os
+import socket
+
+path = "{{ sock }}"
+if os.path.exists(path):
+    os.unlink(path)
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+server.listen()
+print(f"listening on {path}", flush=True)
+while True:
+    conn, _ = server.accept()
+    conn.sendall(b"{{ service }} ok\n")
+    conn.close()
+APP
+cat > /opt/{{ client }}/client.py <<'APP'
+"""{{ client }}: calls {{ service }} over its socket every few seconds."""
+
+import socket
+import sys
+import time
+
+while True:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.connect("{{ sock }}")
+            s.recv(64)
+    except OSError as e:
+        print(f"cannot reach {{ service }} at {{ sock }}: {e}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    time.sleep(3)
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+
+[Service]
+User={{ service }}
+Group={{ service }}
+RuntimeDirectory={{ service }}
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 {{ app_dir }}/server.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/{{ client }}.service <<'UNIT'
+[Unit]
+Description={{ client }}
+After={{ service }}.service
+StartLimitIntervalSec=0
+
+[Service]
+User={{ client }}
+ExecStart=/usr/bin/python3 /opt/{{ client }}/client.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -d -m 0755 /etc/systemd/system/{{ service }}.service.d
+cat > /etc/systemd/system/{{ service }}.service.d/hardening.conf <<'UNIT'
+[Service]
+UMask={{ umask }}
+NoNewPrivileges=yes
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+for _ in $(seq 100); do [ -S {{ sock | sh }} ] && break; sleep 0.1; done
+systemctl enable --now {{ client | sh }}.service
+{{ noise_commands }}

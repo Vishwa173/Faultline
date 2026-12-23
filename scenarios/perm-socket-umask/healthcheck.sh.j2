@@ -1,0 +1,14 @@
+{% include "_lib/health.sh" %}
+wait_stable {{ service | sh }}.service
+[ "$(systemctl show -p NoNewPrivileges --value {{ service | sh }}.service)" = yes ] \
+    || fail "the rest of the hardening was removed"
+# Only the server's group may connect: never the world.
+mode=$(stat -c %A {{ sock | sh }} 2>/dev/null) || fail "{{ sock }} does not exist"
+[ "${mode:8:1}" = - ] || fail "{{ sock }} is world-writable ($mode)"
+runuser -u {{ client | sh }} -- python3 -c 'import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); print(s.recv(64).decode().strip())' \
+    {{ sock | sh }} 2>/dev/null | grep -qx {{ (service ~ " ok") | sh }} \
+    || fail "{{ client }} cannot use {{ sock }}"
+systemctl reset-failed {{ client | sh }}.service 2>/dev/null
+systemctl restart {{ client | sh }}.service
+wait_stable {{ client | sh }}.service

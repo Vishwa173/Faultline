@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# {{ user }} may restart {{ service }} through sudo. Someone edited the sudoers.d file with a
+# plain editor and left it {{ cause }}. sudo then refuses to read it. An hourly audit job runs
+# visudo -c and logs what it finds.
+set -euo pipefail
+useradd --create-home --shell /bin/bash {{ user | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ service }} worker
+
+[Service]
+ExecStart=/usr/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > {{ file | sh }} <<'SUDO'
+# {{ user }} may restart {{ service }} (ticket OPS-4411)
+{{ user }} ALL=(root) NOPASSWD: /usr/bin/systemctl restart {{ service }}.service
+SUDO
+chmod 0440 {{ file | sh }}
+cat > /etc/systemd/system/sudoers-audit.service <<'UNIT'
+[Unit]
+Description=Check sudoers syntax and permissions
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/visudo -c
+UNIT
+cat > /etc/systemd/system/sudoers-audit.timer <<'UNIT'
+[Unit]
+Description=Hourly sudoers audit
+
+[Timer]
+OnCalendar=hourly
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now sudoers-audit.timer {{ service | sh }}.service
+{% if variant == "world-writable" %}
+chmod 0666 {{ file | sh }}
+{% else %}
+chown {{ user | sh }} {{ file | sh }}
+{% endif %}
+systemctl start sudoers-audit.service 2>/dev/null || true  # the audit fails
+{{ noise_commands }}

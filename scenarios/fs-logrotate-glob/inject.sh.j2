@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# A logrotate rule exists for the service, but its path pattern matches nothing (and missingok
+# keeps logrotate quiet), so the log has grown for months and its filesystem is almost full.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }}
+install -d -m 0755 -o {{ service | sh }} -g {{ service | sh }} {{ log_dir | sh }}
+python3 - <<'FILL'
+import datetime
+line = "{ts} INFO {{ service }} request served path=/api/v1/items status=200 ms=12\n"
+start = datetime.datetime(2026, 6, 1)
+budget = 30 * 1024 * 1024  # of the 32 MiB filesystem: 94% full
+with open("{{ log_file }}", "w") as f:
+    i = 0
+    while f.tell() < budget:
+        f.write(line.format(ts=(start + datetime.timedelta(seconds=17 * i)).isoformat()))
+        i += 1
+FILL
+chown {{ service | sh }}: {{ log_file | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/logrotate.d/{{ service }} <<'CONF'
+{{ bad_glob }} {
+    daily
+    rotate 7
+    compress
+    missingok
+    notifempty
+    create 0644 {{ service }} {{ service }}
+}
+CONF
+systemctl daemon-reload
+systemctl enable --now logrotate.timer {{ service | sh }}.service
+logrotate /etc/logrotate.conf  # tonight's run: rotates nothing
+{{ noise_commands }}

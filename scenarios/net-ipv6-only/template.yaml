@@ -1,0 +1,22 @@
+id: net-ipv6-only
+title: "app binds IPv6-only; IPv4 clients fail"
+category: network
+difficulty: hard
+split: train
+user_reports:
+  - "Since the IPv6 migration, clients can't connect to {service} on port {port}. Some newer ones can."
+  - "{service} is running and listening, but connections to 127.0.0.1:{port} are refused."
+  - "Half our clients get connection refused from {service} after the network change."
+ground_truth:
+  root_cause: >
+    {config_file} sets listen_address = :: with dual_stack = no, so {service} binds an IPv6-only
+    socket (IPV6_V6ONLY) on port {port}, and IPv4 clients are refused.
+  key_facts:
+    - ["dual_stack", "v6only", "ipv6-only", "ipv6 only", "only ipv6", "only on ipv6", "only accepts ipv6", "dual stack", "dual-stack"]
+  distractors:
+    - "firewall"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [network, ipv6]

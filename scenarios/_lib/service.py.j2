@@ -55,6 +55,19 @@ SHARDS = [open(os.path.join("{{ shards_dir }}", name), "rb")
           for name in sorted(os.listdir("{{ shards_dir }}"))]
 print(f"{{ service }}: opened {len(SHARDS)} shards", flush=True)
 {% endif %}
+{% if tmp_helper is defined %}
+
+# Warm-up: unpack the bundled helper into a private temporary directory and run it.
+import subprocess
+import tempfile
+
+workdir = tempfile.mkdtemp(prefix="{{ service }}-")
+helper = os.path.join(workdir, "{{ tmp_helper }}")
+with open(helper, "w") as f:
+    f.write("#!/bin/sh\necho warm-up done\n")
+os.chmod(helper, 0o755)
+subprocess.run([helper], check=True)
+{% endif %}
 {% if upstream_host is defined %}
 
 try:
@@ -87,7 +100,19 @@ if os.environ.get("LISTEN_FDS") == "1":
 else:
     server = http.server.HTTPServer((BIND, PORT), Handler)
 {% else %}
-server = http.server.HTTPServer((BIND, PORT), Handler)
+if ":" in BIND:
+    # An IPv6 address. Dual stack (IPv4 clients too) unless the settings turn it off.
+    class Server(http.server.HTTPServer):
+        address_family = socket.AF_INET6
+
+        def server_bind(self):
+            v6only = SETTINGS.get("dual_stack", "yes") != "yes"
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, int(v6only))
+            super().server_bind()
+
+    server = Server((BIND, PORT), Handler)
+else:
+    server = http.server.HTTPServer((BIND, PORT), Handler)
 {% endif %}
 {% if tls is defined %}
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

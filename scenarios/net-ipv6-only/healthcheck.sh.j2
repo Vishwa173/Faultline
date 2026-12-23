@@ -1,0 +1,5 @@
+{% include "_lib/health.sh" %}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+# IPv6 clients must keep working too.
+body=$(curl -fsS --max-time 3 "http://[::1]:{{ port }}/") || fail "no response over IPv6"
+[ "$body" = {{ (service ~ " ok") | sh }} ] || fail "unexpected IPv6 response: $body"

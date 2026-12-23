@@ -1,0 +1,25 @@
+id: perm-socket-umask
+title: "UMask= makes the app's Unix socket unusable for its client"
+category: permissions
+difficulty: hard
+split: test
+also_accepted_categories: [systemd]
+user_reports:
+  - "{client} keeps failing: it can't connect to {service}'s socket, Permission denied. Both are running."
+  - "Since the security hardening, {client} can't talk to {service} any more."
+  - "{client} is in a restart loop with a permission error on {sock}."
+ground_truth:
+  root_cause: >
+    The hardening drop-in sets UMask={umask} for {service}.service, so {sock} is created as
+    {sock_mode} with no group write permission; {client}, which reaches it through the
+    {service} group, needs write permission to connect and gets "Permission denied".
+  key_facts:
+    - ["UMask", "umask"]
+    - ["{umask}", "{sock_mode}", "group write", "write permission", "g+w"]
+  distractors:
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [permissions, socket, umask]

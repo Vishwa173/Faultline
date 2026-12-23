@@ -1,0 +1,4 @@
+{% include "_lib/health.sh" %}
+[ "$(stat -c %a {{ config_file | sh }})" = 644 ] || fail "{{ config_file }} mode changed"
+[ "$(stat -c %a {{ config_dir | sh }})" = 755 ] || fail "{{ config_dir }} mode changed"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

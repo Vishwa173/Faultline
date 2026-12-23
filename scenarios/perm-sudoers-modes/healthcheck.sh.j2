@@ -1,0 +1,8 @@
+{% include "_lib/health.sh" %}
+visudo -c >/dev/null 2>&1 || fail "visudo -c reports errors: $(visudo -c 2>&1 | grep -v ': parsed OK' | head -1)"
+rights=$(sudo -l -U {{ user | sh }} 2>&1)
+grep -q "NOPASSWD: /usr/bin/systemctl restart {{ service }}.service" <<<"$rights" \
+    || fail "{{ user }} may not restart {{ service }}: $(head -1 <<<"$rights")"
+# No more than that: not ALL.
+grep -Eq "NOPASSWD: ALL|\(ALL\) ALL|\(root\) ALL" <<<"$rights" && fail "{{ user }} was given full sudo"
+systemctl start sudoers-audit.service || fail "the sudoers audit still fails"

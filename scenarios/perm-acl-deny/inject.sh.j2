@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The service reads a world-readable config. A lockdown script that once restricted an old
+# account by name left a named-user ACL entry for the service's user. Named-user entries win
+# over the "other" bits, so the service user is denied, though ls -l shows 0644/0755.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }} {{ config_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > {{ config_file | sh }} <<'CONF'
+# {{ description }} settings
+port = {{ port }}
+log_level = info
+CONF
+chmod 0644 {{ config_file | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+systemctl stop {{ service | sh }}.service
+setfacl -m u:{{ service }}:{{ acl_mode }} {{ target | sh }}
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

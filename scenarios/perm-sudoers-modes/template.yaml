@@ -1,0 +1,23 @@
+id: perm-sudoers-modes
+title: "a file in /etc/sudoers.d/ has bad ownership or permissions; sudo ignores it"
+category: permissions
+difficulty: medium
+split: train
+user_reports:
+  - "{user} can no longer run 'sudo systemctl restart {service}', sudo says they're not allowed. It worked last week."
+  - "Our on-call user {user} lost its sudo rights for {service} restarts. Nobody removed them on purpose."
+  - "sudo stopped working for {user}. I only fixed a comment in its sudoers file."
+ground_truth:
+  root_cause: >
+    {file}, which grants {user} the right to restart {service}, is {cause}, so sudo ignores the
+    file ("visudo -c" reports bad permissions or ownership) and {user} loses that right.
+  key_facts:
+    - ["{file}", "sudoers.d"]
+    - ["{fact1}", "{fact2}", "{fact3}", "{fact4}", "bad permissions", "permissions"]
+  distractors:
+    - "syntax error"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "sudoers-audit.service"
+tags: [permissions, sudo]

@@ -1,0 +1,8 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/health_more.sh" %}
+[ "$(systemctl is-enabled logrotate.timer)" = enabled ] || fail "logrotate.timer is not enabled"
+# What the nightly run does, forced: the rule must now rotate the service's log.
+logrotate --force /etc/logrotate.conf 2>/dev/null
+ls {{ log_dir | sh }}/{{ service }}.log.1* >/dev/null 2>&1 || fail "{{ log_file }} was not rotated"
+has_room {{ log_dir | sh }}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

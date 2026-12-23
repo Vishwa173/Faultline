@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's/^UMask=.*/UMask=0007/' /etc/systemd/system/{{ service }}.service.d/hardening.conf
+systemctl daemon-reload
+systemctl restart {{ service | sh }}.service

@@ -1,0 +1,4 @@
+set -euo pipefail
+setfacl -x u:{{ service }} {{ target | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

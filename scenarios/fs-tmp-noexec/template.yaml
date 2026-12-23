@@ -1,0 +1,26 @@
+id: fs-tmp-noexec
+title: "/tmp mounted noexec; the app runs a helper script from /tmp"
+category: filesystem
+difficulty: hard
+split: train
+tmpfs:
+  - {path: "/tmp", size: 64m, noexec: true}
+user_reports:
+  - "{service} fails at startup with Permission denied running a script, but the script is chmod 755."
+  - "{service} stopped starting after the CIS hardening of this server."
+  - "{service} won't start: PermissionError on its own warm-up helper. Nothing changed in the app."
+ground_truth:
+  root_cause: >
+    /tmp is mounted noexec, and {service} unpacks {tmp_helper} into a temporary directory under
+    /tmp and runs it, so the exec fails with "Permission denied" even though the file is
+    executable.
+  key_facts:
+    - ["noexec"]
+    - ["/tmp"]
+  distractors:
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [filesystem, mount, noexec]
