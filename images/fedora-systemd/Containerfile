@@ -3,15 +3,15 @@
 FROM registry.fedoraproject.org/fedora:45
 
 # Tools the agent's allowlist expects to find, Python for the demo service, and D-Bus, which
-# systemctl needs to answer queries from users other than root. openssl, OpenSSH and cronie are
-# for the TLS, SSH and cron scenarios.
+# systemctl needs to answer queries from users other than root. openssl, OpenSSH, cronie,
+# logrotate and acl are for the TLS, SSH, cron, log rotation and ACL scenarios.
 RUN dnf -y install --setopt=install_weak_deps=False \
         systemd dbus-broker procps-ng iproute util-linux lsof iputils python3 \
-        openssl openssh-server openssh-clients cronie \
+        openssl openssh-server openssh-clients cronie logrotate acl \
     && dnf clean all
 
 # Off unless a scenario turns them on, so the baseline boots the same set of services as before.
-RUN systemctl disable crond.service sshd.service
+RUN systemctl disable crond.service sshd.service logrotate.timer
 
 RUN useradd --system --no-create-home --shell /sbin/nologin webapp \
     && install -d -o webapp -g webapp /var/lib/webapp
