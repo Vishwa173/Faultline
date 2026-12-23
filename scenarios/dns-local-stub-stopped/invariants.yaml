@@ -1,0 +1,5 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "/opt/{stub}/forwarder.py"
+not_world_writable:
+  - "{app_dir}"

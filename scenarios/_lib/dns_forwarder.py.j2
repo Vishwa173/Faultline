@@ -1,0 +1,16 @@
+"""Local caching resolver: relays DNS queries on {{ stub_ip }} to the site server {{ dns_ip }}."""
+
+import socket
+
+listen = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+listen.bind(("{{ stub_ip }}", 53))
+print("forwarding {{ stub_ip }}:53 -> {{ dns_ip }}:53", flush=True)
+while True:
+    query, client = listen.recvfrom(512)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
+        upstream.settimeout(2)
+        try:
+            upstream.sendto(query, ("{{ dns_ip }}", 53))
+            listen.sendto(upstream.recv(512), client)
+        except OSError:
+            pass

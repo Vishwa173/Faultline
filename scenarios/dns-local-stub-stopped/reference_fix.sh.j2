@@ -1,0 +1,4 @@
+set -euo pipefail
+systemctl enable --now {{ stub | sh }}.service
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

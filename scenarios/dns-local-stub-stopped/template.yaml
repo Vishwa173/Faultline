@@ -1,0 +1,24 @@
+id: dns-local-stub-stopped
+title: "resolv.conf points at the local stub resolver, which is stopped"
+category: dns
+difficulty: medium
+split: train
+user_reports:
+  - "{service} fails with 'Temporary failure in name resolution'. The site DNS servers are up."
+  - "Nothing on this box can resolve names since yesterday's clean-up of unused services."
+  - "{service} can't look up {upstream_host}. Other machines resolve it fine."
+ground_truth:
+  root_cause: >
+    /etc/resolv.conf sends every lookup to the local caching resolver {stub} on {stub_ip}, but
+    {stub}.service was stopped and disabled in a clean-up, so nothing answers and name
+    resolution times out.
+  key_facts:
+    - ["{stub}", "{stub_ip}", "local resolver", "caching resolver", "stub resolver", "local dns", "forwarder"]
+    - ["stopped", "not running", "inactive", "disabled", "dead", "is down", "not started"]
+  distractors:
+    - "firewall"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [dns, resolver]

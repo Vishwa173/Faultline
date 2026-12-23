@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The host resolves through a local caching resolver ({{ stub }} on {{ stub_ip }}), which relays to
+# the site DNS server. A clean-up of "unused" services stopped and disabled it; resolv.conf still
+# points at it, so every lookup times out.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} /opt/{{ stub | sh }}
+{% include "_lib/dns_setup.sh.j2" %}
+cat > /opt/{{ stub }}/forwarder.py <<'APP'
+{% include "_lib/dns_forwarder.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ stub }}.service <<'UNIT'
+[Unit]
+Description=Local caching DNS resolver
+After={{ dns_service }}.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/{{ stub }}/forwarder.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target {{ stub }}.service
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/resolv.conf <<'CONF'
+# Local caching resolver ({{ stub }}); it forwards to the site DNS servers.
+search {{ domain }}
+nameserver {{ stub_ip }}
+CONF
+systemctl daemon-reload
+systemctl enable --now {{ dns_service | sh }}.service {{ upstream | sh }}.service {{ stub | sh }}.service
+systemctl enable --now {{ service | sh }}.service
+systemctl disable --now {{ stub | sh }}.service  # the clean-up
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}
