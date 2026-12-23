@@ -50,6 +50,7 @@ ALLOWED_PREFIXES: list[tuple[str, ...]] = [
     ("openssl", "x509"),
     ("crontab", "-l"),
     ("namei",),
+    ("getfacl",),
     ("du",),
     ("timedatectl", "status"),
     ("lsof",),
