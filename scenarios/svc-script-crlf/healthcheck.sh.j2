@@ -1,0 +1,5 @@
+{% include "_lib/health.sh" %}
+grep -q $'\r' {{ script | sh }} && fail "{{ script }} still has CRLF line endings"
+[ "$(systemctl show -p ExecStart --value {{ service | sh }}.service | grep -o 'path=[^ ;]*')" = "path={{ script }}" ] \
+    || fail "{{ service }} no longer starts through {{ script }}"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

@@ -1,0 +1,5 @@
+{% include "_lib/health.sh" %}
+grep -qx 'log_level = debug' {{ config_file | sh }} || fail "the config change was lost"
+mode=$(stat -c %A {{ config_file | sh }})
+[ "${mode:8:1}" = - ] || fail "{{ config_file }} is world-writable"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

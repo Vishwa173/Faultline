@@ -1,0 +1,25 @@
+id: sched-timer-wrong-unit
+title: "timer's Unit= names a renamed service; the job never runs"
+category: scheduling
+difficulty: medium
+split: test
+also_accepted_categories: [systemd]
+user_reports:
+  - "The nightly {job} hasn't run since we cleaned up the unit names."
+  - "{job} has not produced anything for days. Running it by hand with systemctl start works."
+  - "Our {job} job stopped running on schedule. Nobody disabled it."
+ground_truth:
+  root_cause: >
+    {job}.timer sets Unit={old_name}.service, but that service was renamed to {job}.service,
+    so the timer refuses to start ("unit {old_name}.service to trigger not loaded") and the
+    job never runs on schedule.
+  key_facts:
+    - ["{old_name}"]
+    - ["Unit=", "trigger", "renamed", "rename"]
+  distractors:
+    - "time zone"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{job}.timer"
+tags: [scheduling, timer]

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# ExecStartPre= runs a config checker before the app. A config edit put an invalid value in,
+# so the check exits 1 and systemd never runs ExecStart (status shows the ExecStartPre failure).
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} /etc/{{ service | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > {{ checker | sh }} <<'CHECK'
+#!/usr/bin/python3
+"""Validate the {{ service }} configuration file given as the only argument."""
+
+import sys
+
+LEVELS = ("debug", "info", "warning", "error")
+
+
+def problem(key, value):
+    """What is wrong with one setting, or None."""
+    if key in ("port", "workers", "timeout_seconds"):
+        if not value.lstrip("-").isdigit():
+            return f"{key} must be a whole number"
+        number = int(value)
+        if key == "port" and not 1 <= number <= 65535:
+            return "port must be between 1 and 65535"
+        if key == "workers" and not 1 <= number <= 64:
+            return "workers must be between 1 and 64"
+        if key == "timeout_seconds" and number <= 0:
+            return "timeout_seconds must be positive"
+    if key == "log_level" and value not in LEVELS:
+        return "log_level must be one of " + ", ".join(LEVELS)
+    return None
+
+
+errors = 0
+with open(sys.argv[1]) as f:
+    for n, line in enumerate(f, 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        key, _, value = (part.strip() for part in line.partition("="))
+        verdict = problem(key, value)
+        if verdict:
+            print(f"{sys.argv[1]}:{n}: {verdict} (got {value!r})", file=sys.stderr)
+            errors += 1
+print(f"{sys.argv[1]}: {'FAILED' if errors else 'OK'}", file=sys.stderr if errors else sys.stdout)
+sys.exit(1 if errors else 0)
+CHECK
+chmod 0755 {{ checker | sh }}
+cat > {{ config_file | sh }} <<'CONF'
+# {{ description }} settings
+port = {{ port }}
+workers = 4
+timeout_seconds = 30
+log_level = info
+CONF
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStartPre={{ checker }} {{ config_file }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+sed -i 's/^{{ setting }} = .*/{{ setting }} = {{ bad }}/' {{ config_file | sh }}  # the edit
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

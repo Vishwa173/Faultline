@@ -1,0 +1,7 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/health_more.sh" %}
+# Still on the standard port, and not as root.
+[ "$(systemctl show -p User --value {{ service | sh }}.service)" = {{ service | sh }} ] \
+    || fail "{{ service }} no longer runs as {{ service }}"
+listens_as_user {{ service | sh }}.service {{ port }}
+responds {{ port }} {{ (service ~ " ok") | sh }}

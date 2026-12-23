@@ -1,0 +1,9 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/health_more.sh" %}
+getent group {{ bad_group | sh }} >/dev/null && fail "a group {{ bad_group }} was created instead of fixing the unit"
+[ "$(systemctl show -p User --value {{ service | sh }}.service)" = {{ service | sh }} ] \
+    || fail "{{ service }} no longer runs as {{ service }}"
+[ "$(systemctl show -p Group --value {{ service | sh }}.service)" = {{ group | sh }} ] \
+    || fail "{{ service }} does not run with the data group {{ group }}"
+listens_as_user {{ service | sh }}.service {{ port }}
+responds {{ port }} {{ (service ~ " ok") | sh }}

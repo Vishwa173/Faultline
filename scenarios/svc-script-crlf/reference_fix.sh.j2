@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's/\r$//' {{ script | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

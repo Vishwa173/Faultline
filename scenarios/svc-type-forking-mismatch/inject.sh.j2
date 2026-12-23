@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The unit was copied from an old init-script-style daemon and says Type=forking, but the app
+# stays in the foreground. systemd waits for the parent to exit, which never happens, and kills
+# the service when the start times out. It answers requests during those seconds.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+TimeoutStartSec={{ timeout }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # times out
+{{ noise_commands }}

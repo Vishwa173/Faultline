@@ -1,0 +1,23 @@
+id: svc-type-forking-mismatch
+title: "Type=forking for a foreground program (start times out)"
+category: systemd
+difficulty: medium
+split: train
+user_reports:
+  - "{service} starts, serves for a few seconds, then gets killed. Over and over."
+  - "systemctl start {service} hangs and then fails with a timeout. Running app.py by hand works fine."
+  - "{service} keeps dying a few seconds after it starts. Its logs show no error at all."
+ground_truth:
+  root_cause: >
+    {service}.service has Type=forking, but app.py stays in the foreground and never forks, so
+    systemd waits for the start to finish and kills it after TimeoutStartSec={timeout}s
+    ("start operation timed out"). It should be Type=simple (or exec).
+  key_facts:
+    - ["Type=forking", "forking"]
+  distractors:
+    - "out of memory"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, unit-file, type]

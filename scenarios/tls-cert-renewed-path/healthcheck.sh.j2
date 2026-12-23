@@ -1,0 +1,8 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/health_more.sh" %}
+healthy_tls_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }} {{ (ca_dir ~ "/ca.crt") | sh }} {{ tls_name | sh }}
+# It must serve the renewed certificate, not a new self-made one.
+served=$(openssl s_client -connect 127.0.0.1:{{ port }} -servername {{ tls_name | sh }} </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256)
+[ "$served" = "$(openssl x509 -noout -fingerprint -sha256 -in {{ renewed_cert | sh }})" ] \
+    || fail "{{ service }} does not serve the renewed certificate"

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The service runs as its own user and reads a root-owned config. A config change rewrote the
+# file as root:root {{ bad_mode }}, so the service user can no longer read it.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }} /etc/{{ service | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > {{ config_file | sh }} <<'CONF'
+# {{ description }} settings
+port = {{ port }}
+CONF
+chmod 0644 {{ config_file | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+# The config change: a new log level, written out with a restrictive mode.
+printf '# {{ description }} settings\nport = {{ port }}\nlog_level = debug\n' > {{ config_file | sh }}.new
+chmod {{ bad_mode }} {{ config_file | sh }}.new
+mv {{ config_file | sh }}.new {{ config_file | sh }}
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The start wrapper was edited on a Windows laptop and copied back with CRLF line endings. The
+# kernel reads the interpreter as "{{ shell }}\\r", which does not exist: ENOENT, 203/EXEC.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+printf '%s\r\n' '#!{{ shell }}' '# Start wrapper for {{ service }}' 'cd {{ app_dir }}' \
+    'exec /usr/bin/python3 {{ app_dir }}/app.py "$@"' > {{ script | sh }}
+chmod 0755 {{ script | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart={{ script }} {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

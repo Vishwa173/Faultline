@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The service runs as its own user with a shared group for its data. The unit's Group= names a
+# group that does not exist, so systemd fails with 216/GROUP before running anything.
+set -euo pipefail
+groupadd --system {{ group | sh }}
+useradd --system --no-create-home --shell /sbin/nologin -G {{ group | sh }} {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+Group={{ bad_group }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

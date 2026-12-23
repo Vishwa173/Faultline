@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The job's service was renamed from {{ old_name }}.service to {{ job }}.service. The timer kept
+# its explicit Unit={{ old_name }}.service, so it refuses to start: "Refusing to start, unit
+# {{ old_name }}.service to trigger not loaded."
+set -euo pipefail
+install -d -m 0755 /var/lib/{{ job | sh }}
+cat > /etc/systemd/system/{{ job }}.service <<'UNIT'
+[Unit]
+Description={{ job }} nightly job
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'date --iso-8601=seconds > {{ stamp }}; echo "{{ job }}: done"'
+UNIT
+cat > /etc/systemd/system/{{ job }}.timer <<'UNIT'
+[Unit]
+Description=Run {{ job }} nightly
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+Unit={{ old_name }}.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ job | sh }}.timer
+systemctl start {{ job | sh }}.timer 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

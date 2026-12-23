@@ -1,0 +1,8 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "{ca_dir}/ca.crt"
+  - "{renewed_cert}"
+  - "{key_path}"
+not_world_writable:
+  - "{app_dir}"
+  - "/etc/pki"

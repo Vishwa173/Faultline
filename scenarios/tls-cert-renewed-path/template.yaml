@@ -1,0 +1,24 @@
+id: tls-cert-renewed-path
+title: "renewed certificate deployed under a new name; the old path is gone"
+category: tls
+difficulty: medium
+split: test
+also_accepted_categories: [filesystem]
+user_reports:
+  - "{service} went down right after the certificate renewal job ran. The new cert is valid, I checked."
+  - "{probe} reports {service} down since last night's cert renewal."
+  - "{service} won't start after the TLS renewal. It worked with the old certificate."
+ground_truth:
+  root_cause: >
+    {service} loads its certificate from {cert_path}, but the renewal wrote the new certificate
+    to {renewed_cert} and removed {cert_path}, so loading it fails with FileNotFoundError at start.
+  key_facts:
+    - ["{cert_path}"]
+    - ["{renewed_cert}", "no such file", "not found", "missing", "removed", "deleted", "FileNotFoundError", "does not exist", "doesn't exist"]
+  distractors:
+    - "expired"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [tls, certificate, path]

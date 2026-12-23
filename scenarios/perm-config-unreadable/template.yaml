@@ -1,0 +1,23 @@
+id: perm-config-unreadable
+title: "config file rewritten with mode 0600 root; the service user cannot read it"
+category: permissions
+difficulty: easy
+split: train
+user_reports:
+  - "{service} stopped right after {tool} changed its log level. Only the log level changed."
+  - "{service} fails at startup reading its config file. The file is there and looks correct."
+  - "{service} is in a restart loop since this morning's config change."
+ground_truth:
+  root_cause: >
+    {config_file} was rewritten as root with mode {bad_mode} ({bad_mode_long}), so the
+    {service} user cannot read it and the app fails with PermissionError at start.
+  key_facts:
+    - ["{config_file}"]
+    - ["{bad_mode}", "{bad_mode_long}", "not readable", "unreadable", "cannot read", "can't read", "read permission", "permission denied"]
+  distractors:
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [permissions, config]

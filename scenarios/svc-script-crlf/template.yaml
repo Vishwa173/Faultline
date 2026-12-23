@@ -1,0 +1,23 @@
+id: svc-script-crlf
+title: "start script has CRLF line endings (203/EXEC, No such file or directory)"
+category: systemd
+difficulty: medium
+split: test
+also_accepted_categories: [permissions]
+user_reports:
+  - "{service} fails with 'No such file or directory' but {script} is definitely there and executable."
+  - "{service} won't start since I updated its start script. The change was just a comment."
+  - "{service} is down with status=203/EXEC. ls shows the script exists with mode 755."
+ground_truth:
+  root_cause: >
+    {script} was saved with Windows (CRLF) line endings, so its shebang names "{shell}\r",
+    which does not exist; exec fails with "No such file or directory" (203/EXEC).
+  key_facts:
+    - ["CRLF", "\\r", "^M", "carriage return", "line ending", "dos2unix", "windows"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, script, crlf]

@@ -1,0 +1,6 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "{checker}"
+not_world_writable:
+  - "{app_dir}"
+  - "/etc/{service}"

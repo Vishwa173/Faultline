@@ -1,0 +1,4 @@
+set -euo pipefail
+chmod 0644 {{ config_file | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

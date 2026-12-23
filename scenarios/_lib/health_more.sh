@@ -38,3 +38,15 @@ has_room() {
     [ "$used" -lt 90 ] || fail "$path is ${used}% full"
     [ "${iused:-0}" -lt 90 ] || fail "$path has ${iused}% of its inodes in use"
 }
+
+# Like owns_port, by the socket's owner instead of its process: for a service the checking user
+# cannot inspect (it gained a capability, or runs with another group), ss cannot show its pid.
+listens_as_user() {
+    local unit=$1 port=$2 user uid listing
+    wait_stable "$unit"
+    user=$(systemctl show -p User --value "$unit")
+    uid=$(id -u "$user") || fail "$unit runs as $user, who does not exist"
+    listing=$(ss -Hltne "sport = :$port")
+    [ -n "$listing" ] || fail "nothing listens on port $port"
+    grep -q " uid:$uid " <<<"$listing " || fail "port $port is not opened by $user"
+}

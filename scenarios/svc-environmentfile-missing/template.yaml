@@ -1,0 +1,24 @@
+id: svc-environmentfile-missing
+title: "EnvironmentFile= names a file that was moved away"
+category: systemd
+difficulty: easy
+split: test
+user_reports:
+  - "{service} won't start since the config clean-up. The app itself wasn't touched."
+  - "{service} fails immediately, it doesn't even run the app. Started after we reorganised /etc."
+  - "{service} is down after the server tidy-up yesterday."
+ground_truth:
+  root_cause: >
+    {service}.service sets EnvironmentFile={env_file}, which no longer exists (it was moved
+    to {moved_to}); without a "-" prefix, systemd fails the start ("Failed to load environment
+    files") before the app runs.
+  key_facts:
+    - ["EnvironmentFile", "environment file"]
+    - ["{env_file}"]
+  distractors:
+    - "KeyError"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, unit-file, environment]

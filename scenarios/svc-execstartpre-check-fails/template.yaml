@@ -1,0 +1,23 @@
+id: svc-execstartpre-check-fails
+title: "ExecStartPre= config check fails on a bad value; the app never starts"
+category: systemd
+difficulty: easy
+split: train
+user_reports:
+  - "{service} won't start after I tuned its settings. The app doesn't even log anything."
+  - "{service} fails at startup with a control process error. It was fine before the config change."
+  - "{service} is down since this morning's settings change."
+ground_truth:
+  root_cause: >
+    {config_file} sets {setting} = {bad}, which the ExecStartPre= check {checker} rejects
+    ("{message}"), so systemd stops the start before the app runs. Valid would be e.g. {good}.
+  key_facts:
+    - ["{setting}"]
+    - ["{bad}"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, unit-file, config]

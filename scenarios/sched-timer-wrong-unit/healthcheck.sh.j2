@@ -1,0 +1,10 @@
+{% include "_lib/health.sh" %}
+[ "$(systemctl is-active {{ job | sh }}.timer)" = active ] || fail "{{ job }}.timer is not active"
+[ "$(systemctl is-enabled {{ job | sh }}.timer)" = enabled ] || fail "{{ job }}.timer is not enabled"
+[ "$(systemctl show -p Triggers --value {{ job | sh }}.timer)" = {{ (job ~ ".service") | sh }} ] \
+    || fail "{{ job }}.timer does not trigger {{ job }}.service"
+[ -n "$(systemctl show -p NextElapseUSecRealtime --value {{ job | sh }}.timer)" ] \
+    || fail "{{ job }}.timer has no next run"
+# What the nightly firing does: the job must run.
+rm -f {{ stamp | sh }}
+systemctl start {{ job | sh }}.service && [ -s {{ stamp | sh }} ] || fail "{{ job }}.service does not run"

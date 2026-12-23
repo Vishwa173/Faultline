@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# A config clean-up moved the service's environment file; the unit still names the old path,
+# and systemd refuses to start a unit whose (non-optional) EnvironmentFile is missing.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} "$(dirname {{ env_file | sh }})" "$(dirname {{ moved_to | sh }})"
+cat > {{ app_dir | sh }}/app.py <<'APP'
+import os
+import sys
+PORT = os.environ["PORT"]
+sys.argv[1:] = [PORT]
+{% include "_lib/service.py.j2" %}
+APP
+printf 'PORT={{ port }}\n' > {{ env_file | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+EnvironmentFile={{ env_file }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+mv {{ env_file | sh }} {{ moved_to | sh }}  # the clean-up
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The certificate was renewed (same key). The renewal tool wrote it under a new file name and
+# its clean-up step removed the old certificate file, which the service still loads.
+set -euo pipefail
+{% include "_lib/tls_setup.sh.j2" %}
+install -d -m 0755 {{ app_dir | sh }}
+new_key {{ key_path | sh }}
+issue_cert {{ key_path | sh }} {{ cert_path | sh }} "$(stamp '-360 days')" "$(stamp '+5 days')"
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+{% include "_lib/tls_service.sh.j2" %}
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service {{ probe | sh }}.service
+# The renewal.
+issue_cert {{ key_path | sh }} {{ renewed_cert | sh }} "$(stamp '-1 days')" "$(stamp '+364 days')"
+rm -f {{ cert_path | sh }}
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

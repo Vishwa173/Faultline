@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's/^{{ setting }} = .*/{{ setting }} = {{ good }}/' {{ config_file | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

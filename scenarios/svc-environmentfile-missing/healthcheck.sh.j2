@@ -1,0 +1,2 @@
+{% include "_lib/health.sh" %}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

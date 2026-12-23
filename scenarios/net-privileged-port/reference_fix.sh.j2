@@ -1,0 +1,7 @@
+set -euo pipefail
+install -d -m 0755 /etc/systemd/system/{{ service }}.service.d
+printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' \
+    > /etc/systemd/system/{{ service }}.service.d/bind.conf
+systemctl daemon-reload
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

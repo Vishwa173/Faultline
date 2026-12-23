@@ -1,0 +1,4 @@
+{% include "_lib/health.sh" %}
+systemctl show -p ExecStartPre --value {{ service | sh }}.service | grep -q 'path={{ checker }}' \
+    || fail "the config check was removed from {{ service }}.service"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
