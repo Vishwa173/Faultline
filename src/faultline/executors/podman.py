@@ -108,6 +108,13 @@ class TmpfsVolume:
     path: str
     size: str  # e.g. "4m"
     inodes: int | None = None
+    # A noexec mount is a plain `podman run --tmpfs` instead: volumes silently drop noexec.
+    # It cannot have an inode limit, which only volumes accept.
+    noexec: bool = False
+
+    def __post_init__(self) -> None:
+        if self.noexec and self.inodes is not None:
+            raise ValueError(f"{self.path}: a noexec tmpfs cannot have an inode limit")
 
     def options(self) -> str:
         opts = [f"size={self.size}"]
@@ -130,14 +137,17 @@ class SandboxSpec:
     tmpfs: tuple[TmpfsVolume, ...] = ()
     extra_args: tuple[str, ...] = ()
 
+    def _volumes(self) -> list[TmpfsVolume]:
+        return [t for t in self.tmpfs if not t.noexec]
+
     def volume_names(self, name: str) -> list[str]:
-        return [f"{name}-v{i}" for i in range(len(self.tmpfs))]
+        return [f"{name}-v{i}" for i in range(len(self._volumes()))]
 
     def volume_create_args(self, name: str) -> list[list[str]]:
         return [
             ["volume", "create", "--label", f"{SANDBOX_LABEL}=1", "--opt", "type=tmpfs",
              "--opt", "device=tmpfs", "--opt", f"o={vol.options()}", vol_name]
-            for vol, vol_name in zip(self.tmpfs, self.volume_names(name), strict=True)
+            for vol, vol_name in zip(self._volumes(), self.volume_names(name), strict=True)
         ]  # fmt: skip
 
     def run_args(self, name: str) -> list[str]:
@@ -167,7 +177,12 @@ class SandboxSpec:
             # the container may write to the volume but not chown it.
             *(
                 f"--volume={vol_name}:{vol.path}:Z"
-                for vol, vol_name in zip(self.tmpfs, self.volume_names(name), strict=True)
+                for vol, vol_name in zip(self._volumes(), self.volume_names(name), strict=True)
+            ),
+            *(
+                f"--tmpfs={t.path}:rw,noexec,nosuid,nodev,size={t.size}"
+                for t in self.tmpfs
+                if t.noexec
             ),
             *self.extra_args,
             self.image,

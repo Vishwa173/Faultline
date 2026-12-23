@@ -35,7 +35,7 @@ from typing import Any, Literal
 
 import jinja2
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from faultline.bench.graders.invariants import Invariants
 from faultline.bench.noise import noise_block
@@ -109,6 +109,13 @@ class Tmpfs(_Strict):
     path: str = Field(pattern=r"^/")
     size: str = Field(pattern=r"^[0-9]+[km]$")
     inodes: int | None = Field(default=None, ge=16)
+    noexec: bool = False
+
+    @model_validator(mode="after")
+    def _noexec_has_no_inode_limit(self) -> "Tmpfs":
+        if self.noexec and self.inodes is not None:
+            raise ValueError("a noexec tmpfs cannot have an inode limit")
+        return self
 
 
 class TemplateMeta(_Strict):
@@ -170,7 +177,8 @@ _ADDED_LATER = ("tmpfs",)
 def sandbox_spec(inst: Instance) -> SandboxSpec:
     """How to create the sandbox for ``inst``."""
     return SandboxSpec(
-        image=inst.image, tmpfs=tuple(TmpfsVolume(t.path, t.size, t.inodes) for t in inst.tmpfs)
+        image=inst.image,
+        tmpfs=tuple(TmpfsVolume(t.path, t.size, t.inodes, t.noexec) for t in inst.tmpfs),
     )
 
 

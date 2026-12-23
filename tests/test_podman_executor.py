@@ -242,6 +242,16 @@ def test_tmpfs_volumes_are_created_mounted_and_removed_with_the_sandbox():
     assert argvs[-1] == ["podman", "volume", "rm", "--force", "fl-test-v0", "fl-test-v1"]
 
 
+def test_a_noexec_tmpfs_is_a_plain_tmpfs_mount_not_a_volume():
+    spec = SandboxSpec(tmpfs=(TmpfsVolume("/tmp", "64m", noexec=True), TMPFS[0]))
+    argv = spec.run_args("fl-x")
+    assert "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m" in argv
+    assert "--volume=fl-x-v0:/var/lib/x:Z" in argv
+    assert [args[-1] for args in spec.volume_create_args("fl-x")] == ["fl-x-v0"]
+    with pytest.raises(ValueError, match="inode"):
+        TmpfsVolume("/tmp", "1m", inodes=64, noexec=True)
+
+
 def test_a_failed_volume_leaves_no_volumes_and_starts_no_container():
     box, host, _ = sandbox(
         ExecResult("", "", 0), ExecResult("", "Error: bad option", 125), ExecResult("", "", 0),
