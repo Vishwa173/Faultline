@@ -1,0 +1,24 @@
+id: perm-parent-dir-noexec
+title: "a parent directory is missing its execute bit (found with namei -l)"
+category: permissions
+difficulty: hard
+split: test
+user_reports:
+  - "{service} fails with Permission denied on app.py, but app.py is world-readable, I checked."
+  - "{service} won't start since the permissions hardening on {app_dir}."
+  - "After the security audit fixes, {service} is down. Its files look fine to me."
+ground_truth:
+  root_cause: >
+    {app_dir} has mode {bad_mode} ({bad_mode_sym}): others lack the execute (search) bit, so
+    the {service} user cannot traverse it to reach {release_dir}/app.py, and Python fails with
+    "Permission denied".
+  key_facts:
+    - ["{app_dir}"]
+    - ["execute", "search permission", "search bit", "traverse", "x bit", "+x", "{bad_mode_short}", "{bad_mode_sym}"]
+  distractors:
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [permissions, namei]

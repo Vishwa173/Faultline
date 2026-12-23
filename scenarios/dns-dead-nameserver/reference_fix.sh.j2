@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's/^nameserver {{ other_ip }}$/nameserver {{ dns_ip }}/' /etc/resolv.conf
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

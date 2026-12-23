@@ -50,3 +50,34 @@ def misspell(word: str, rng: random.Random) -> str:
         # Swapping two equal letters, or around a separator, would not be a visible typo.
         if typo != word and "--" not in typo and not typo.endswith("-"):
             return typo
+
+
+UPSTREAMS = {
+    "db": ("Database", 5432),
+    "queue": ("Message queue", 5672),
+    "cache": ("Cache server", 6379),
+    "vault": ("Secrets store", 8200),
+}
+DOMAINS = ("corp.internal", "prod.example.net", "svc.lan")
+DNS_SERVICES = ("site-dns", "dns-cache", "resolver")
+
+
+def site_dns(rng: random.Random) -> dict[str, str | int]:
+    """A site DNS server and the upstream host a service resolves through it, on loopback
+    addresses (the sandbox has no other network)."""
+    upstream = rng.choice(sorted(UPSTREAMS))
+    domain = rng.choice(DOMAINS)
+    # Two-digit last octets, so that no address is a prefix of another in substring matching.
+    dns_ip, upstream_ip, other_ip = rng.sample([f"127.0.0.{n}" for n in range(10, 100)], 3)
+    return {
+        "domain": domain,
+        "dns_service": rng.choice(DNS_SERVICES),
+        "dns_ip": dns_ip,
+        "upstream": upstream,
+        "upstream_host": f"{upstream}.{domain}",
+        "upstream_ip": upstream_ip,
+        "upstream_port": UPSTREAMS[upstream][1],
+        "upstream_description": UPSTREAMS[upstream][0],
+        # A loopback address where nothing answers: a dead nameserver, a stale host entry.
+        "other_ip": other_ip,
+    }

@@ -1,0 +1,5 @@
+unchanged:
+  - "{release_dir}/app.py"
+  - "/etc/systemd/system/{service}.service"
+not_world_writable:
+  - "{app_dir}"

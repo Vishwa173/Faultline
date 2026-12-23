@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The app is installed below {{ app_dir }}. A "hardening" pass tightens {{ app_dir }} itself, so
+# the service user can no longer traverse it, although app.py is still world-readable.
+set -euo pipefail
+useradd --system --no-create-home --shell /sbin/nologin {{ service | sh }}
+install -d -m 0755 {{ app_dir | sh }} {{ release_dir | sh }}
+cat > {{ release_dir | sh }}/app.py <<'APP'
+{% include "_lib/app.py.j2" %}
+APP
+chmod 0644 {{ release_dir | sh }}/app.py
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+User={{ service }}
+ExecStart=/usr/bin/python3 {{ release_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+systemctl stop {{ service | sh }}.service
+chmod {{ bad_mode }} {{ app_dir | sh }}
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

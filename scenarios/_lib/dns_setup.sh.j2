@@ -1,0 +1,27 @@
+# The site's DNS server and the upstream the service needs, both on loopback addresses.
+install -d -m 0755 /opt/{{ dns_service }}
+cat > /opt/{{ dns_service }}/dns.py <<'APP'
+{% include "_lib/dns_server.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ dns_service }}.service <<'UNIT'
+[Unit]
+Description=Site DNS server for {{ domain }}
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/{{ dns_service }}/dns.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/{{ upstream }}.service <<'UNIT'
+[Unit]
+Description={{ upstream_description }}
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server {{ upstream_port }} --bind {{ upstream_ip }} --directory /var/empty
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT

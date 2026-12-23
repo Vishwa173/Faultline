@@ -1,0 +1,5 @@
+unchanged:
+  - "{home}/.ssh/authorized_keys"
+  - "/etc/ssh/sshd_config"
+not_world_writable:
+  - "{home}"

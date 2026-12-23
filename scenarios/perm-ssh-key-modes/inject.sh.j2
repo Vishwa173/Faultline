@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Key login works, then someone makes a file or directory on the key's path group-writable (to
+# "share" access). sshd's StrictModes then refuses the key for every login.
+set -euo pipefail
+useradd --create-home --shell /bin/bash {{ user | sh }}
+usermod -p '*' {{ user | sh }}  # no password, but not locked: key logins only
+install -d -m 0700 /root/.ssh
+ssh-keygen -q -t ed25519 -N '' -C {{ (user ~ "@workstation") | sh }} -f /root/.ssh/{{ user }}_key
+install -d -m 0700 -o {{ user | sh }} -g {{ user | sh }} {{ home | sh }}/.ssh
+install -m 0600 -o {{ user | sh }} -g {{ user | sh }} /root/.ssh/{{ user }}_key.pub {{ home | sh }}/.ssh/authorized_keys
+systemctl enable --now sshd.service
+login() {
+    ssh -n -i /root/.ssh/{{ user }}_key -o BatchMode=yes -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR {{ user | sh }}@127.0.0.1 true
+}
+login  # works
+chmod {{ bad_mode }} {{ target | sh }}
+login 2>/dev/null || true  # the user's next attempts fail
+login 2>/dev/null || true
+{{ noise_commands }}

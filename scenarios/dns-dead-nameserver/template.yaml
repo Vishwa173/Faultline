@@ -1,0 +1,23 @@
+id: dns-dead-nameserver
+title: "names don't resolve: /etc/resolv.conf points to a dead nameserver"
+category: dns
+difficulty: easy
+split: train
+user_reports:
+  - "{service} won't start, it can't reach {upstream_host}. The {upstream} itself is up."
+  - "{service} fails at startup with a name resolution error. Nothing changed on {upstream_host}."
+  - "{service} is down since the network team's maintenance window last night."
+ground_truth:
+  root_cause: >
+    /etc/resolv.conf lists nameserver {other_ip}, where no DNS server answers; the site DNS
+    server runs on {dns_ip}, so {upstream_host} cannot be resolved and {service} exits at start.
+  key_facts:
+    - ["resolv.conf", "nameserver", "name server", "dns server"]
+    - ["{other_ip}"]
+  distractors:
+    - "firewall"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [dns, resolv.conf]

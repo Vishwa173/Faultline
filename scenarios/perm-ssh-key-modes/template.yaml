@@ -1,0 +1,23 @@
+id: perm-ssh-key-modes
+title: "SSH refuses a key: ~/.ssh or authorized_keys is group-writable"
+category: permissions
+difficulty: medium
+split: train
+user_reports:
+  - "{user} can't log in over SSH any more: Permission denied (publickey). The key hasn't changed."
+  - "Our {user} account's key login stopped working this afternoon. Same key as always."
+  - "SSH as {user} fails with publickey denied since we set up shared access for the team."
+ground_truth:
+  root_cause: >
+    {target} has mode {bad_mode} ({bad_mode_sym}), group-writable, so sshd's StrictModes check
+    refuses the key ("Authentication refused: bad ownership or modes").
+  key_facts:
+    - ["{target}"]
+    - ["{bad_mode_short}", "{bad_mode_sym}", "group-writable", "group writable", "g+w", "bad ownership or modes", "strictmodes"]
+  distractors:
+    - "selinux"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "sshd.service"
+tags: [permissions, ssh]

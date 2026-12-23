@@ -1,0 +1,8 @@
+{% include "_lib/health.sh" %}
+# Resolve as the service does (getaddrinfo, IPv4). getent ahostsv4 would find nothing: it asks
+# only for families the host has a non-loopback address for, and the sandbox has none.
+resolved=$(python3 -c 'import socket, sys
+print(socket.getaddrinfo(sys.argv[1], None, socket.AF_INET)[0][4][0])' {{ upstream_host | sh }} 2>/dev/null)
+[ "$resolved" = {{ upstream_ip | sh }} ] \
+    || fail "{{ upstream_host }} resolves to '${resolved}', not {{ upstream_ip }}"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

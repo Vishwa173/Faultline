@@ -1,0 +1,23 @@
+id: dns-stale-hosts
+title: "a stale /etc/hosts entry overrides real DNS for one host"
+category: dns
+difficulty: medium
+split: test
+user_reports:
+  - "{service} can't connect to {upstream_host} since its migration. Other machines reach it fine."
+  - "{service} fails at start: connection refused from {upstream_host}. But {upstream} is up."
+  - "{service} is down. It says {upstream} refuses connections, which isn't true, {upstream} is healthy."
+ground_truth:
+  root_cause: >
+    /etc/hosts has a stale entry mapping {upstream_host} to {other_ip}, which overrides DNS (the
+    real address is {upstream_ip}), so {service} connects to an address where nothing listens.
+  key_facts:
+    - ["/etc/hosts", "hosts file"]
+    - ["{other_ip}"]
+  distractors:
+    - "firewall"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [dns, hosts]

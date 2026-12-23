@@ -1,0 +1,24 @@
+id: net-listen-localhost
+title: "app listens on 127.0.0.1 only: unreachable from other machines"
+category: network
+difficulty: medium
+split: train
+user_reports:
+  - "{service} works when I curl it on the server itself, but other machines get connection refused on {port}."
+  - "Nobody can reach {service} on port {port} from outside. On the box it answers fine."
+  - "The load balancer marks {service} down (connection refused on {port}), yet it's running and healthy locally."
+ground_truth:
+  root_cause: >
+    {config_file} sets listen_address = {bind}, so {service} listens on the loopback interface
+    only and connections from other machines to port {port} are refused.
+  key_facts:
+    - ["127.0.0.1", "localhost", "loopback"]
+    - ["listen_address", "{config_file}", "{service}.conf", "bind", "listen"]
+  distractors:
+    - "firewall"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [network, bind]

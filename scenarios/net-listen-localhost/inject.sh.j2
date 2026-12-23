@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The service's config, copied from a developer laptop, binds it to loopback. Local checks pass;
+# every other machine gets "connection refused".
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} /etc/{{ service | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > {{ config_file | sh }} <<'CONF'
+# {{ description }} settings
+port = {{ port }}
+listen_address = {{ bind }}
+log_level = info
+CONF
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+{{ noise_commands }}

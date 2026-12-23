@@ -1,0 +1,7 @@
+set -euo pipefail
+# /etc/hosts is a bind mount in a container: rewrite it in place instead of replacing it.
+grep -v '^{{ other_ip }}	{{ upstream_host }} ' /etc/hosts > /tmp/hosts.new
+cat /tmp/hosts.new > /etc/hosts
+rm -f /tmp/hosts.new
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service
