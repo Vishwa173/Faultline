@@ -1,0 +1,24 @@
+id: res-tasksmax
+title: "TasksMax= reached: the service cannot start its threads"
+category: resources
+difficulty: medium
+split: test
+also_accepted_categories: [systemd]
+user_reports:
+  - "{service} fails at start: can't start new thread. The machine has plenty of free memory."
+  - "{service} won't start since the security hardening was rolled out."
+  - "{service} dies right after starting with a thread error. Nothing changed in the app."
+ground_truth:
+  root_cause: >
+    The hardening drop-in sets TasksMax={tasks_max} for {service}.service, but the service starts
+    {workers} worker threads, and threads count as tasks, so thread creation fails ("can't start
+    new thread") and the service exits.
+  key_facts:
+    - ["TasksMax", "tasks max", "pids.max", "task limit", "tasks limit", "pids limit"]
+  distractors:
+    - "out of memory"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [resources, cgroup, tasks]

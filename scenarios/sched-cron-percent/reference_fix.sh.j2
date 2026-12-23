@@ -1,0 +1,2 @@
+set -euo pipefail
+sed -i '/^\* \* \* \* \* root /s/%/\\%/g' /etc/cron.d/{{ job | sh }}

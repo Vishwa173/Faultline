@@ -1,0 +1,24 @@
+id: time-cron-timezone
+title: "wrong time zone makes a cron job fire at the wrong hour"
+category: time
+difficulty: medium
+split: train
+also_accepted_categories: [scheduling]
+user_reports:
+  - "The {job} should be ready when the {city} office opens at {local_time}, but it shows up hours late every day."
+  - "{job} runs every day, just at the wrong hour. The cron line clearly says {local_time}."
+  - "Our {city} team gets the {job} output in the middle of their day instead of first thing in the morning."
+ground_truth:
+  root_cause: >
+    The server and cron run in UTC, but the line in /etc/cron.d/{job} ("{minute} {hour} * * *")
+    was written in {city} time ({tz}), so the job fires at {local_time} UTC, hours after
+    {local_time} {abbrev}. The fix is CRON_TZ={tz} in the cron file (or converting the hour).
+  key_facts:
+    - ["UTC", "time zone", "timezone", "CRON_TZ", "{tz}", "TZ="]
+  distractors:
+    - "crond is not running"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "crond.service"
+tags: [time, cron, timezone]

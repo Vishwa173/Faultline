@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# {{ vendor }} ships its own old libgdbm.so.6. Its install notes said to add its lib directory to
+# LD_LIBRARY_PATH, and someone added that to the service's environment file: the service's
+# Python gdbm module now loads the vendor's library and fails with an undefined symbol.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} /var/lib/{{ service | sh }} {{ legacy_lib | sh }}
+cp /usr/lib64/libz.so.1 {{ legacy_lib | sh }}/libgdbm.so.6  # stands in for the old build
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+printf 'LOG_LEVEL=info\n' > {{ env_file | sh }}
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+EnvironmentFile={{ env_file }}
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+printf '# Needed by the vendor tool (see its INSTALL.txt)\nLD_LIBRARY_PATH={{ legacy_lib }}\n' >> {{ env_file | sh }}
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

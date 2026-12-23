@@ -1,0 +1,8 @@
+{% include "_lib/health.sh" %}
+# The system trust store, as every client uses it, must now accept the service.
+curl -fsS -o /dev/null --max-time 3 --resolve {{ tls_name }}:{{ port }}:127.0.0.1 \
+    https://{{ tls_name }}:{{ port }}/ 2>/dev/null || fail "the system trust store does not accept {{ tls_name }}"
+systemctl reset-failed {{ client | sh }}.service 2>/dev/null
+systemctl restart {{ client | sh }}.service
+sleep 5
+wait_stable {{ client | sh }}.service

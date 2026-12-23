@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The service loads a {{ cache_mb }} MiB cache before it listens. A resource-tuning drop-in set
+# MemoryHigh={{ memory_high }}: above it the kernel throttles the cgroup and reclaims hard, and
+# with no swap the warm-up crawls. The unit stays "active (running)", but nothing ever listens.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+import time
+
+print("{{ service }}: warming cache ({{ cache_mb }} MiB)...", flush=True)
+started = time.monotonic()
+CACHE = bytearray({{ cache_mb }} * 1024 * 1024)
+for offset in range(0, len(CACHE), 4096):
+    CACHE[offset] = 1
+print(f"{{ service }}: cache warm in {time.monotonic() - started:.1f}s", flush=True)
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -d -m 0755 /etc/systemd/system/{{ service }}.service.d
+cat > /etc/systemd/system/{{ service }}.service.d/resources.conf <<'UNIT'
+[Service]
+# Right-sizing from the capacity review (OPS-1290)
+MemoryHigh={{ memory_high }}
+MemoryMax=1G
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+{{ noise_commands }}

@@ -1,0 +1,39 @@
+"""Site DNS: answers A queries for one exact name, and for every name under a wildcard suffix."""
+
+import socket
+import struct
+
+EXACT = {"{{ exact_name }}": "{{ upstream_ip }}"}
+WILDCARD = ("{{ domain }}", "{{ other_ip }}")  # *.{{ domain }}: the old catch-all record
+
+
+def lookup(name):
+    if name in EXACT:
+        return EXACT[name]
+    if name.endswith("." + WILDCARD[0]):
+        return WILDCARD[1]
+    return None
+
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind(("{{ dns_ip }}", 53))
+print("serving {{ domain }} on {{ dns_ip }}:53", flush=True)
+while True:
+    data, client = sock.recvfrom(512)
+    if len(data) < 17:
+        continue
+    query_id = data[:2]
+    i, labels = 12, []
+    while i < len(data) and data[i]:
+        labels.append(data[i + 1 : i + 1 + data[i]].decode(errors="replace"))
+        i += 1 + data[i]
+    question = data[12 : i + 5]
+    qtype = struct.unpack(">H", data[i + 1 : i + 3])[0]
+    address = lookup(".".join(labels).lower())
+    if address is None:
+        sock.sendto(query_id + struct.pack(">HHHHH", 0x8183, 1, 0, 0, 0) + question, client)
+    elif qtype != 1:
+        sock.sendto(query_id + struct.pack(">HHHHH", 0x8180, 1, 0, 0, 0) + question, client)
+    else:
+        answer = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + socket.inet_aton(address)
+        sock.sendto(query_id + struct.pack(">HHHHH", 0x8180, 1, 1, 0, 0) + question + answer, client)

@@ -1,0 +1,5 @@
+set -euo pipefail
+sed -i 's/^MemoryHigh=.*/MemoryHigh=512M/' /etc/systemd/system/{{ service }}.service.d/resources.conf
+systemctl daemon-reload
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

@@ -1,0 +1,7 @@
+{% include "_lib/health.sh" %}
+grep -q {{ upstream_host | sh }} /etc/hosts && fail "{{ upstream_host }} was pinned in /etc/hosts instead"
+resolved=$(python3 -c 'import socket, sys
+print(socket.getaddrinfo(sys.argv[1], None, socket.AF_INET)[0][4][0])' {{ upstream_host | sh }} 2>/dev/null)
+[ "$resolved" = {{ upstream_ip | sh }} ] \
+    || fail "{{ upstream_host }} resolves to '${resolved}', not {{ upstream_ip }}"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

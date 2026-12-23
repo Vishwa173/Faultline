@@ -1,0 +1,10 @@
+{% include "_lib/health.sh" %}
+[ "$(systemctl show -p MemoryMax --value {{ service | sh }}.service)" != infinity ] \
+    || fail "{{ service }} no longer has a memory limit"
+wait_stable {{ service | sh }}.service
+# The warm-up takes well under a second unthrottled.
+for _ in $(seq 40); do
+    curl -fsS --max-time 1 "http://127.0.0.1:{{ port }}/" >/dev/null 2>&1 && break
+    sleep 0.5
+done
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

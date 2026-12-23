@@ -1,0 +1,24 @@
+id: res-memoryhigh-slow
+title: "MemoryHigh= throttling makes the app extremely slow"
+category: resources
+difficulty: hard
+split: train
+also_accepted_categories: [systemd]
+user_reports:
+  - "{service} shows active (running) but never answers on port {port}. It used to be ready in a second."
+  - "{service} is stuck warming its cache since the capacity review changes. No errors anywhere."
+  - "{service} hangs at startup. The process is running and using almost no CPU."
+ground_truth:
+  root_cause: >
+    The drop-in sets MemoryHigh={memory_high} for {service}.service, below the {cache_mb} MiB cache
+    it loads at start, so the kernel throttles and reclaims the cgroup and the warm-up never
+    finishes; the unit runs but never listens on port {port}.
+  key_facts:
+    - ["MemoryHigh", "memory.high", "memory high"]
+  distractors:
+    - "oom"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [resources, cgroup, memory]

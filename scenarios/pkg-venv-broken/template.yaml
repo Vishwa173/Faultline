@@ -1,0 +1,24 @@
+id: pkg-venv-broken
+title: "Python virtualenv broken: its interpreter symlink points to a removed Python"
+category: packages
+difficulty: medium
+split: train
+user_reports:
+  - "{service} fails with status=203/EXEC since the Python upgrade clean-up."
+  - "{service} won't start: No such file or directory, but {app_dir} is all there."
+  - "{service} is down after we removed the old Python builds from the server."
+ground_truth:
+  root_cause: >
+    {service} runs {venv}/bin/python, a symlink to {old_python}, which the clean-up removed, so
+    the link dangles and systemd cannot execute it (203/EXEC, No such file or directory). The
+    virtualenv must be recreated with the current Python.
+  key_facts:
+    - ["venv", "virtualenv", "virtual environment"]
+    - ["{old_python}", "{old_py}", "dangling", "symlink", "broken link"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [packages, python, venv]

@@ -1,0 +1,4 @@
+unchanged:
+  - "{script}"
+not_world_writable:
+  - "/opt/{job}"

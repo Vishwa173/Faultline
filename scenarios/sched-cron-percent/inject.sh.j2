@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The job's line in /etc/cron.d writes a dated output file with $(date +{{ fmt }}). In a crontab
+# an unescaped % ends the command (the rest becomes its stdin), so the shell gets a command cut
+# in the middle of $( and fails with a syntax error every time. By hand, the same line works.
+set -euo pipefail
+install -d -m 0755 /opt/{{ job | sh }}/bin {{ out_dir | sh }} {{ state_dir | sh }}
+cat > {{ script | sh }} <<'JOB'
+#!/bin/bash
+# {{ job }}: writes its export to stdout
+set -e
+echo "{{ job }} export $(date --iso-8601=seconds)"
+date --iso-8601=seconds > {{ state_dir }}/last-run
+JOB
+chmod 0755 {{ script | sh }}
+date --iso-8601=seconds -d '-{{ days_ago }} days' > {{ state_dir | sh }}/last-run
+touch -d '-{{ days_ago }} days' {{ state_dir | sh }}/last-run
+cat > /etc/cron.d/{{ job }} <<'CRON'
+SHELL=/bin/bash
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+# {{ job }}: every minute, one output file per day
+* * * * * root {{ script }} > {{ out_dir }}/{{ job }}-$(date +{{ fmt }}).out 2>&1
+CRON
+chmod 0644 /etc/cron.d/{{ job | sh }}
+systemctl enable --now crond.service
+{{ noise_commands }}

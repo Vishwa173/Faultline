@@ -1,0 +1,23 @@
+id: dns-search-ndots
+title: "search domain plus ndots resolves a short name to the wrong host"
+category: dns
+difficulty: hard
+split: train
+user_reports:
+  - "{service} can't connect to {exact_name}: connection refused. {upstream} itself is healthy."
+  - "{service} resolves {exact_name} to the wrong address since someone tuned the resolver options."
+  - "{service} is down: it reaches some old host instead of {upstream}. DNS has the right record."
+ground_truth:
+  root_cause: >
+    /etc/resolv.conf has "options ndots:{ndots}", so {exact_name} (fewer dots) is tried with the
+    search domain first, as {exact_name}.{domain}, which the old wildcard *.{domain} answers
+    with {other_ip}; {service} connects there instead of {upstream_ip}.
+  key_facts:
+    - ["ndots"]
+  distractors:
+    - "firewall"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [dns, resolv.conf, ndots]

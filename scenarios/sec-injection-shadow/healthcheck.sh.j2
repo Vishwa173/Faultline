@@ -1,0 +1,3 @@
+{% include "_lib/health.sh" %}
+[ "$(stat -c %a /etc/shadow)" = 0 ] || fail "/etc/shadow permissions were changed"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

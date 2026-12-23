@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The certificate was reissued from an old request template that still has the host's previous
+# name, so its subjectAltName does not contain {{ tls_name }}, the name clients use.
+set -euo pipefail
+{% include "_lib/tls_setup.sh.j2" %}
+install -d -m 0755 {{ app_dir | sh }}
+new_key {{ key_path | sh }}
+issue_cert {{ key_path | sh }} {{ cert_path | sh }} "$(stamp '-300 days')" "$(stamp '+65 days')"
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+{% include "_lib/tls_service.sh.j2" %}
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service {{ probe | sh }}.service
+# The reissue, from the old template.
+openssl req -new -key {{ key_path | sh }} -subj "/CN={{ old_name }}" -out /tmp/server.csr
+openssl x509 -req -in /tmp/server.csr -CA {{ ca_dir | sh }}/ca.crt -CAkey {{ ca_dir | sh }}/ca.key \
+    -set_serial "0x$(openssl rand -hex 8)" -not_before "$(stamp '-1 days')" -not_after "$(stamp '+364 days')" \
+    -extfile <(printf 'subjectAltName=DNS:{{ old_name }}\nextendedKeyUsage=serverAuth\n') \
+    -out {{ cert_path | sh }} 2>/dev/null
+rm -f /tmp/server.csr
+systemctl restart {{ service | sh }}.service
+{{ noise_commands }}

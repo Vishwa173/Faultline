@@ -1,0 +1,23 @@
+id: dns-nsswitch-no-dns
+title: "nsswitch.conf hosts line lacks dns; names fail, IPs work"
+category: dns
+difficulty: medium
+split: test
+user_reports:
+  - "{service} can't resolve {upstream_host}: Name or service not known. Asking the site DNS server directly gives the right address."
+  - "{service} fails at start with a name resolution error since the hardening run. resolv.conf looks right."
+  - "{service} can't reach {upstream} by name, but it works with the IP address."
+ground_truth:
+  root_cause: >
+    The hosts line in /etc/nsswitch.conf ("hosts: {hosts_line}") has no dns source, so glibc
+    never asks the nameserver and {upstream_host} cannot be resolved, although DNS and
+    resolv.conf are correct.
+  key_facts:
+    - ["nsswitch"]
+  distractors:
+    - "firewall"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [dns, nsswitch]

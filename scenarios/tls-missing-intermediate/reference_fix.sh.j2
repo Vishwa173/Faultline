@@ -1,0 +1,4 @@
+set -euo pipefail
+cat {{ ica_cert | sh }} >> {{ cert_path | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

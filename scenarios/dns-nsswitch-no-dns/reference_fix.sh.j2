@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's/^hosts:.*/hosts:      files myhostname dns/' /etc/nsswitch.conf
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

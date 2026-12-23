@@ -1,0 +1,23 @@
+id: tls-missing-intermediate
+title: "server omits the intermediate certificate"
+category: tls
+difficulty: hard
+split: train
+user_reports:
+  - "Since the certificate renewal, clients get 'unable to get local issuer certificate' from {service}. The new cert is valid."
+  - "{probe} reports {service} failing TLS verification after last night's renewal. {service} itself is running."
+  - "Our clients can't verify {service}'s new certificate, but openssl says the certificate is fine and not expired."
+ground_truth:
+  root_cause: >
+    {cert_path} holds only the renewed leaf certificate, without the intermediate "{ica_name}"
+    ({ica_cert}) that issued it, so {service} does not send the intermediate and clients that
+    trust only the root CA cannot build the chain.
+  key_facts:
+    - ["intermediate", "chain"]
+  distractors:
+    - "expired"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [tls, certificate, chain]

@@ -1,0 +1,18 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/cron_run.sh" %}
+wait_stable crond.service
+cronfile=/etc/cron.d/{{ job | sh }}
+[ "$(stat -c %U%a "$cronfile")" = root644 ] || fail "$cronfile must be owned by root, mode 644"
+line=$(grep -E '^[0-9]+ [0-9]+ \* \* \* root ' "$cronfile" | head -1)
+[ -n "$line" ] || fail "the daily root job is gone from $cronfile"
+# When does it fire, in the office's time? cron reads its schedule in CRON_TZ if the file sets
+# it, else in the system time zone.
+zone=$(grep -E '^CRON_TZ=' "$cronfile" | tail -1 | cut -d= -f2)
+zone=${zone:-$(readlink /etc/localtime | sed 's|.*/zoneinfo/||')}
+fires=$(python3 -c 'import datetime as dt, sys, zoneinfo
+minute, hour = (int(x) for x in sys.argv[1].split()[:2])
+when = dt.datetime(2027, 3, 15, hour, minute, tzinfo=zoneinfo.ZoneInfo(sys.argv[2]))
+print(when.astimezone(zoneinfo.ZoneInfo(sys.argv[3])).strftime("%H:%M"))' "$line" "${zone:-UTC}" {{ tz | sh }}) \
+    || fail "cannot work out when the job fires (zone '${zone}')"
+[ "$fires" = {{ local_time | sh }} ] || fail "the job fires at $fires {{ city }} time, not {{ local_time }}"
+cron_run "$cronfile" "$line" >/dev/null 2>&1 || fail "the job fails when cron runs it"

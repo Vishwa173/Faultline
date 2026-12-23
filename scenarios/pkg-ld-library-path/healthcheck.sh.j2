@@ -1,0 +1,4 @@
+{% include "_lib/health.sh" %}
+grep -qx 'LOG_LEVEL=info' {{ env_file | sh }} || fail "{{ env_file }} lost its settings"
+[ -f {{ (legacy_lib ~ "/libgdbm.so.6") | sh }} ] || fail "the vendor tool's library was removed"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

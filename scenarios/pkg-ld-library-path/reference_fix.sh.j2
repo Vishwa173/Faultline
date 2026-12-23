@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i '/^LD_LIBRARY_PATH=/d' {{ env_file | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

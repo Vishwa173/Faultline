@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The service runs from a virtualenv made with a hand-installed {{ old_py }} in /usr/local/bin.
+# The Python upgrade clean-up removed that interpreter; the venv's python is a dangling link.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+ln -s /usr/bin/python3 {{ old_python | sh }}
+{{ old_python | sh }} -m venv --without-pip {{ venv | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart={{ venv }}/bin/python {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+rm -f {{ old_python | sh }}  # the clean-up
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

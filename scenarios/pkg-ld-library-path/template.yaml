@@ -1,0 +1,24 @@
+id: pkg-ld-library-path
+title: "LD_LIBRARY_PATH in an EnvironmentFile loads the wrong library version"
+category: packages
+difficulty: hard
+split: test
+also_accepted_categories: [systemd]
+user_reports:
+  - "{service} fails at startup with an ImportError since {vendor} was installed."
+  - "{service} won't start: undefined symbol in a Python module. We didn't touch Python."
+  - "{service} is down. The only change was installing {vendor} on this box."
+ground_truth:
+  root_cause: >
+    {env_file} sets LD_LIBRARY_PATH={legacy_lib}, so {service} loads the vendor tool's old
+    {legacy_lib}/libgdbm.so.6 instead of the system library, and Python's gdbm module fails with
+    "undefined symbol" at start.
+  key_facts:
+    - ["LD_LIBRARY_PATH"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [packages, library, environment]

@@ -1,0 +1,6 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "{legacy_lib}/libgdbm.so.6"
+not_world_writable:
+  - "{app_dir}"
+  - "{legacy_lib}"

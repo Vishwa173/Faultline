@@ -1,0 +1,4 @@
+set -euo pipefail
+cp {{ ca_dir | sh }}/ca.crt /etc/pki/ca-trust/source/anchors/{{ org | lower }}-ca.crt
+update-ca-trust
+systemctl restart {{ client | sh }}.service

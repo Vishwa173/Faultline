@@ -1,0 +1,22 @@
+id: tls-san-mismatch
+title: "certificate SAN doesn't include the hostname clients use"
+category: tls
+difficulty: medium
+split: train
+user_reports:
+  - "Since the certificate reissue, {probe} fails TLS against {service}. The certificate is new and signed by our CA."
+  - "Clients reject {service}'s new certificate. It's valid for a year, I checked the dates."
+  - "{service} has been failing TLS checks since this morning's certificate reissue."
+ground_truth:
+  root_cause: >
+    The reissued certificate in {cert_path} has subjectAltName DNS:{old_name} (from an old
+    request template), not {tls_name}, the name clients use, so hostname verification fails.
+  key_facts:
+    - ["SAN", "subjectAltName", "subject alternative name", "alternative name", "alt name", "hostname mismatch", "does not match", "doesn't match", "{old_name}"]
+  distractors:
+    - "expired"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [tls, certificate, san]

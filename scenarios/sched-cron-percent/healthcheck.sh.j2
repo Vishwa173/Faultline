@@ -1,0 +1,14 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/cron_run.sh" %}
+wait_stable crond.service
+cronfile=/etc/cron.d/{{ job | sh }}
+[ "$(stat -c %U%a "$cronfile")" = root644 ] || fail "$cronfile must be owned by root, mode 644"
+line=$(grep -E '^\* \* \* \* \* root ' "$cronfile" | head -1)
+[ -n "$line" ] || fail "the every-minute root job is gone from $cronfile"
+rm -f {{ out_dir | sh }}/*
+before=$(stat -c %Y {{ (state_dir ~ "/last-run") | sh }})
+sleep 1
+cron_run "$cronfile" "$line" >/dev/null 2>&1 || fail "the job fails when cron runs it"
+[ "$(stat -c %Y {{ (state_dir ~ "/last-run") | sh }})" -gt "$before" ] || fail "the job did not run"
+[ -s {{ out_dir | sh }}/{{ job | sh }}-"$(date +{{ fmt }})".out ] \
+    || fail "no dated output file {{ out_dir }}/{{ job }}-$(date +{{ fmt }}).out"

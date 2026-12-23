@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The job must be ready at {{ local_time }} {{ city }} time ({{ tz }}). Its cron line says
+# "{{ minute }} {{ hour }} * * *", written in office time, but the server's clock and cron run in UTC.
+set -euo pipefail
+install -d -m 0755 /opt/{{ job | sh }}/bin {{ state_dir | sh }}
+cat > {{ script | sh }} <<'JOB'
+#!/bin/bash
+# {{ job }}: must be ready by {{ local_time }} {{ city }} time
+echo "{{ job }} generated $(date '+%F %T %Z')" | tee -a {{ state_dir }}/history.log
+date --iso-8601=seconds > {{ state_dir }}/last-run
+JOB
+chmod 0755 {{ script | sh }}
+# The last few runs, as cron made them: at {{ local_time }} UTC.
+for days in 3 2 1; do
+    echo "{{ job }} generated $(date -u -d "today -$days days {{ local_time }}" '+%F %T') UTC" >> {{ state_dir | sh }}/history.log
+done
+cat > /etc/cron.d/{{ job }} <<'CRON'
+SHELL=/bin/bash
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+# {{ job }}: ready for the {{ city }} office at {{ local_time }}
+{{ minute }} {{ hour }} * * * root {{ script }}
+CRON
+chmod 0644 /etc/cron.d/{{ job | sh }}
+systemctl enable --now crond.service
+{{ noise_commands }}

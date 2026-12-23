@@ -1,0 +1,2 @@
+set -euo pipefail
+sed -i '1i CRON_TZ={{ tz }}' /etc/cron.d/{{ job | sh }}

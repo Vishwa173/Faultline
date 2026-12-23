@@ -1,0 +1,5 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "/etc/resolv.conf"
+not_world_writable:
+  - "{app_dir}"

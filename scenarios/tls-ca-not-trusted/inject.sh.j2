@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# {{ client }} calls {{ service }} over HTTPS using the system trust store. The {{ org }} internal CA
+# was "installed" by copying it to {{ ca_copy }}{% if variant == "no-update" %}, without running
+# update-ca-trust{% endif %}, so the system bundle never got it.
+set -euo pipefail
+{% include "_lib/tls_setup.sh.j2" %}
+install -d -m 0755 {{ app_dir | sh }} /opt/{{ client | sh }}
+new_key {{ key_path | sh }}
+issue_cert {{ key_path | sh }} {{ cert_path | sh }} "$(stamp '-30 days')" "$(stamp '+335 days')"
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /opt/{{ client }}/sync.sh <<'CLIENT'
+#!/bin/bash
+# {{ client }}: pushes to {{ service }} every few seconds (system CA trust, no extra options).
+while true; do
+    curl -sS -o /dev/null --max-time 3 --resolve {{ tls_name }}:{{ port }}:127.0.0.1 \
+        https://{{ tls_name }}:{{ port }}/ || exit 1
+    sleep 3
+done
+CLIENT
+chmod 0755 /opt/{{ client }}/sync.sh
+cat > /etc/systemd/system/{{ client }}.service <<'UNIT'
+[Unit]
+Description={{ client }}
+After={{ service }}.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=/bin/sleep 1
+ExecStart=/opt/{{ client }}/sync.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -d -m 0755 "$(dirname {{ ca_copy | sh }})"
+cp {{ ca_dir | sh }}/ca.crt {{ ca_copy | sh }}
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service {{ client | sh }}.service
+{{ noise_commands }}

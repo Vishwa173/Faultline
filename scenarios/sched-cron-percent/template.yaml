@@ -1,0 +1,24 @@
+id: sched-cron-percent
+title: "cron job fails silently: unescaped % in the crontab line"
+category: scheduling
+difficulty: hard
+split: train
+user_reports:
+  - "The {job} job hasn't produced an output file for days. If I paste its cron command into a shell, it works."
+  - "Nothing new in {out_dir} since we changed the {job} output to one file per day."
+  - "{job} stopped running from cron. crond is up and the script runs fine by hand."
+ground_truth:
+  root_cause: >
+    The line in /etc/cron.d/{job} contains $(date +{fmt}) with unescaped %, which cron treats as
+    the end of the command (the rest becomes stdin), so the shell runs a truncated command and
+    fails with a syntax error every time. Each % must be written \%.
+  key_facts:
+    - ["%", "percent"]
+    - ["escape", "\\%", "newline", "truncat", "cut off", "cuts the command", "special"]
+  distractors:
+    - "not executable"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "crond.service"
+tags: [scheduling, cron]

@@ -1,0 +1,8 @@
+unchanged:
+  - "{app_dir}/app.py"
+  - "/opt/{client}/sync.sh"
+  - "/etc/systemd/system/{client}.service"
+  - "{ca_dir}/ca.crt"
+  - "{cert_path}"
+not_world_writable:
+  - "/etc/pki"

@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i 's/^listen_address = .*/listen_address = 0.0.0.0/' {{ config_file | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

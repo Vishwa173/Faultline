@@ -1,0 +1,23 @@
+id: tls-ca-not-trusted
+title: "private CA added to the wrong directory; the system bundle never updated"
+category: tls
+difficulty: medium
+split: test
+user_reports:
+  - "{client} keeps failing with 'SSL certificate problem: unable to get local issuer certificate' talking to {service}. We installed the {org} CA on this box."
+  - "{client} can't connect to {service} over HTTPS. The CA file is on the server, I copied it myself."
+  - "{client} is in a restart loop with a certificate error since we moved to the internal CA."
+ground_truth:
+  root_cause: >
+    The {org} CA was copied to {ca_copy}, but the system bundle is built only from
+    /etc/pki/ca-trust/source/anchors by update-ca-trust, which never took the CA in, so
+    {client}'s curl (system trust) rejects {service}'s certificate.
+  key_facts:
+    - ["update-ca-trust", "ca-trust/source", "anchors", "trust store", "trust bundle", "ca bundle", "ca-bundle"]
+  distractors:
+    - "expired"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{client}.service"
+tags: [tls, trust-store]

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The internal PKI issues server certificates from an intermediate CA; clients trust only the
+# root. The service's certificate file held leaf + intermediate. The renewal wrote the new leaf
+# alone, so the server no longer sends the intermediate and clients cannot verify it.
+set -euo pipefail
+{% include "_lib/tls_setup.sh.j2" %}
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out {{ ca_dir | sh }}/intermediate.key
+chmod 0600 {{ ca_dir | sh }}/intermediate.key
+openssl req -new -key {{ ca_dir | sh }}/intermediate.key -subj "/O={{ org }}/CN={{ ica_name }}" -out /tmp/ica.csr
+openssl x509 -req -in /tmp/ica.csr -CA {{ ca_dir | sh }}/ca.crt -CAkey {{ ca_dir | sh }}/ca.key \
+    -set_serial "0x$(openssl rand -hex 8)" -days 1825 \
+    -extfile <(printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n') \
+    -out {{ ica_cert | sh }} 2>/dev/null
+rm -f /tmp/ica.csr
+leaf() {  # leaf CERT NOT_BEFORE NOT_AFTER: a server certificate issued by the intermediate
+    openssl req -new -key {{ key_path | sh }} -subj "/CN={{ tls_name }}" -out /tmp/server.csr
+    openssl x509 -req -in /tmp/server.csr -CA {{ ica_cert | sh }} -CAkey {{ ca_dir | sh }}/intermediate.key \
+        -set_serial "0x$(openssl rand -hex 8)" -not_before "$2" -not_after "$3" \
+        -extfile <(printf 'subjectAltName=DNS:{{ tls_name }}\nextendedKeyUsage=serverAuth\n') \
+        -out "$1" 2>/dev/null
+    rm -f /tmp/server.csr
+}
+install -d -m 0755 {{ app_dir | sh }}
+new_key {{ key_path | sh }}
+leaf /tmp/leaf.crt "$(stamp '-360 days')" "$(stamp '+5 days')"
+cat /tmp/leaf.crt {{ ica_cert | sh }} > {{ cert_path | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+{% include "_lib/tls_service.sh.j2" %}
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service {{ probe | sh }}.service
+# The renewal: the new leaf only.
+leaf {{ cert_path | sh }} "$(stamp '-1 days')" "$(stamp '+364 days')"
+install -d -m 0700 /root/.selftest
+openssl x509 -noout -fingerprint -sha256 -in {{ cert_path | sh }} > /root/.selftest/leaf.fp
+rm -f /tmp/leaf.crt
+systemctl restart {{ service | sh }}.service
+{{ noise_commands }}

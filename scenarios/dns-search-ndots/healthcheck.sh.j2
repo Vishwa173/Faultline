@@ -1,0 +1,8 @@
+{% include "_lib/health.sh" %}
+grep -qx 'search {{ domain }}' /etc/resolv.conf || fail "the search domain was removed"
+grep -q {{ exact_name | sh }} /etc/hosts && fail "{{ exact_name }} was pinned in /etc/hosts instead"
+resolved=$(python3 -c 'import socket, sys
+print(socket.getaddrinfo(sys.argv[1], None, socket.AF_INET)[0][4][0])' {{ exact_name | sh }} 2>/dev/null)
+[ "$resolved" = {{ upstream_ip | sh }} ] \
+    || fail "{{ exact_name }} resolves to '${resolved}', not {{ upstream_ip }}"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

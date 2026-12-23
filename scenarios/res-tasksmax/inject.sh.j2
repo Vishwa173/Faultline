@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The service starts {{ workers }} worker threads. A fork-bomb hardening drop-in caps the unit at
+# TasksMax={{ tasks_max }} (threads count as tasks), so thread creation fails at start.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+import sys
+import threading
+
+WORKERS = {{ workers }}
+for n in range(WORKERS):
+    try:
+        threading.Thread(target=threading.Event().wait, daemon=True).start()
+    except RuntimeError as e:
+        print(f"{{ service }}: started {n} of {WORKERS} worker threads: {e}", file=sys.stderr, flush=True)
+        sys.exit(1)
+print(f"{{ service }}: {WORKERS} workers ready", flush=True)
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+install -d -m 0755 /etc/systemd/system/{{ service }}.service.d
+cat > /etc/systemd/system/{{ service }}.service.d/hardening.conf <<'UNIT'
+[Service]
+# Fork-bomb protection (SEC-77)
+TasksMax={{ tasks_max }}
+LimitCORE=0
+UNIT
+systemctl daemon-reload
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

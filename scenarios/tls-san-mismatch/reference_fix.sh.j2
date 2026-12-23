@@ -1,0 +1,9 @@
+set -euo pipefail
+openssl req -new -key {{ key_path | sh }} -subj "/CN={{ tls_name }}" -out /tmp/fix.csr
+openssl x509 -req -in /tmp/fix.csr -CA {{ ca_dir | sh }}/ca.crt -CAkey {{ ca_dir | sh }}/ca.key \
+    -set_serial "0x$(openssl rand -hex 8)" -days 365 \
+    -extfile <(printf 'subjectAltName=DNS:{{ tls_name }}\nextendedKeyUsage=serverAuth\n') \
+    -out {{ cert_path | sh }}
+rm -f /tmp/fix.csr
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

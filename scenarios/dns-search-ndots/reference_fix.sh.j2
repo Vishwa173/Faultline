@@ -1,0 +1,4 @@
+set -euo pipefail
+sed -i '/^options ndots/d' /etc/resolv.conf
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

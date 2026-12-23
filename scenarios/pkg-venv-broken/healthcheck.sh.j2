@@ -1,0 +1,7 @@
+{% include "_lib/health.sh" %}
+systemctl show -p ExecStart --value {{ service | sh }}.service | grep -q 'path={{ venv }}/bin/python' \
+    || fail "{{ service }} no longer runs from its virtualenv"
+prefix=$({{ (venv ~ "/bin/python") | sh }} -c 'import sys; print(sys.prefix)' 2>/dev/null) \
+    || fail "{{ venv }}/bin/python does not run"
+[ "$prefix" = {{ venv | sh }} ] || fail "{{ venv }}/bin/python is not a virtualenv interpreter"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

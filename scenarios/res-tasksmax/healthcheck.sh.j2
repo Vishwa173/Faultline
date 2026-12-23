@@ -1,0 +1,4 @@
+{% include "_lib/health.sh" %}
+[ "$(systemctl show -p LimitCORE --value {{ service | sh }}.service)" = 0 ] \
+    || fail "the rest of the hardening was removed"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

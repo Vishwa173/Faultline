@@ -1,0 +1,6 @@
+set -euo pipefail
+rm -rf {{ venv | sh }}
+python3 -m venv --without-pip {{ venv | sh }}
+systemctl daemon-reload
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service
