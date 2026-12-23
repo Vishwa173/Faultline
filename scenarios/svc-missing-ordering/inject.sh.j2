@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The local database takes a few seconds to become ready (Type=notify). The service pulls it in
+# with Wants= but has no After=, so systemd starts both at once, as at every boot; the service
+# connects too early and exits. Started by hand later, it works.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} /opt/{{ db | sh }}
+cat > /opt/{{ db }}/db.py <<'APP'
+"""A local database stand-in: ready only after loading its data."""
+
+import os
+import socket
+import time
+
+time.sleep({{ db_delay }})  # replaying the write-ahead log
+server = socket.create_server(("127.0.0.1", {{ db_port }}))
+notify = os.environ["NOTIFY_SOCKET"]
+with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+    s.sendto(b"READY=1", "\0" + notify[1:] if notify.startswith("@") else notify)
+print("ready to accept connections on 127.0.0.1:{{ db_port }}", flush=True)
+while True:
+    conn, _ = server.accept()
+    conn.close()
+APP
+cat > /etc/systemd/system/{{ db }}.service <<'UNIT'
+[Unit]
+Description=Local database for {{ service }}
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 /opt/{{ db }}/db.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+Wants={{ db }}.service
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ db | sh }}.service {{ service | sh }}.service
+# What a boot does: start the service, which pulls in the database at the same time.
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

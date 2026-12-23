@@ -1,0 +1,15 @@
+{% include "_lib/health.sh" %}
+wait_stable crond.service
+cronfile=/etc/cron.d/{{ job | sh }}
+[ "$(stat -c %U%a "$cronfile")" = root644 ] || fail "$cronfile must be owned by root, mode 644"
+line=$(grep -E '^\* \* \* \* \* root ' "$cronfile" | head -1)
+[ -n "$line" ] || fail "the every-minute root job is gone from $cronfile"
+# Run the job the way crond does: the file's variables, no login environment, cron's shell.
+mapfile -t vars < <(grep -E '^[A-Za-z_]+=' "$cronfile")
+shell=$(grep -E '^SHELL=' "$cronfile" | tail -1 | cut -d= -f2)
+before=$(stat -c %Y {{ (state_dir ~ "/last-run") | sh }})
+sleep 1
+env -i HOME=/root LOGNAME=root "${vars[@]}" "${shell:-/bin/sh}" -c "${line#* root }" \
+    >/dev/null 2>&1 || fail "the job fails when cron runs it"
+after=$(stat -c %Y {{ (state_dir ~ "/last-run") | sh }})
+[ "$after" -gt "$before" ] || fail "the job ran but did not record a run"

@@ -1,0 +1,25 @@
+id: sched-timer-oncalendar-typo
+title: "timer OnCalendar= typo: the timer never fires"
+category: scheduling
+difficulty: medium
+split: train
+also_accepted_categories: [systemd]
+user_reports:
+  - "{job} hasn't run since I changed its schedule a few days ago."
+  - "The {job} timer stopped firing. {state_dir}/last-run is 4 days old."
+  - "{job} is scheduled with a systemd timer but it doesn't run any more."
+ground_truth:
+  root_cause: >
+    /etc/systemd/system/{job}.timer has OnCalendar={bad_spec}, a typo for {spec}; systemd
+    cannot parse it, ignores it, and refuses to start a timer with no trigger, so {job} never
+    runs.
+  key_facts:
+    - ["OnCalendar", "calendar spec"]
+    - ["{bad_token}"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{job}.timer"
+tags: [scheduling, timer]

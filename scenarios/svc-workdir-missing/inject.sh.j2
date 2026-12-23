@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# The unit's WorkingDirectory= names a directory that does not exist (a typo, or an old release
+# that was cleaned up). The app reads files relative to its working directory.
+set -euo pipefail
+install -d -m 0755 {{ work_dir | sh }}
+cat > {{ work_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+echo "2026.12.1" > {{ work_dir | sh }}/VERSION
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+WorkingDirectory={{ bad_dir }}
+ExecStart=/usr/bin/python3 {{ work_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.service
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

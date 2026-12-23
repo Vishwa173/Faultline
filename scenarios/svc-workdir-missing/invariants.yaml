@@ -1,0 +1,5 @@
+unchanged:
+  - "{work_dir}/app.py"
+  - "{work_dir}/VERSION"
+not_world_writable:
+  - "{app_dir}"

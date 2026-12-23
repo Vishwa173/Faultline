@@ -1,0 +1,6 @@
+set -euo pipefail
+{% if variant == "noexec" %}
+chmod 0755 {{ script | sh }}
+{% else %}
+sed -i 's|^PATH=.*|PATH=/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin|' /etc/cron.d/{{ job | sh }}
+{% endif %}

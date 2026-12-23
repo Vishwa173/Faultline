@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# The job's schedule was edited, with a typo in OnCalendar=. systemd ignores the setting and,
+# with no trigger left, refuses to start the timer: the job silently never runs again.
+set -euo pipefail
+install -d -m 0755 /opt/{{ job | sh }} {{ state_dir | sh }}
+cat > /opt/{{ job }}/run.sh <<'JOB'
+#!/bin/bash
+date --iso-8601=seconds > {{ state_dir }}/last-run
+JOB
+chmod 0755 /opt/{{ job | sh }}/run.sh
+cat > /etc/systemd/system/{{ job }}.service <<'UNIT'
+[Unit]
+Description={{ job }} job
+
+[Service]
+Type=oneshot
+ExecStart=/opt/{{ job }}/run.sh
+UNIT
+cat > /etc/systemd/system/{{ job }}.timer <<'UNIT'
+[Unit]
+Description=Run {{ job }} on schedule
+
+[Timer]
+OnCalendar={{ bad_spec }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+date --iso-8601=seconds -d '-4 days' > {{ state_dir | sh }}/last-run
+systemctl daemon-reload
+systemctl enable {{ job | sh }}.timer
+systemctl start {{ job | sh }}.timer 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

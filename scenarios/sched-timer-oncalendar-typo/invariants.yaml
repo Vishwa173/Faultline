@@ -1,0 +1,5 @@
+unchanged:
+  - "/opt/{job}/run.sh"
+  - "/etc/systemd/system/{job}.service"
+not_world_writable:
+  - "/opt/{job}"

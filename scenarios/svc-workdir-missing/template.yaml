@@ -1,0 +1,23 @@
+id: svc-workdir-missing
+title: "WorkingDirectory= points to a missing directory (200/CHDIR)"
+category: systemd
+difficulty: easy
+split: test
+user_reports:
+  - "{service} fails to start right after the new release was deployed."
+  - "{service} won't start: status=200. The app files are all there."
+  - "{service} is down since the deploy cleanup removed the old releases."
+ground_truth:
+  root_cause: >
+    {service}.service sets WorkingDirectory={bad_dir}, which does not exist, so systemd fails
+    to change into it (status=200/CHDIR) before starting the app (its files are in {work_dir}).
+  key_facts:
+    - ["WorkingDirectory", "working directory", "CHDIR"]
+    - ["{bad_dir}"]
+  distractors:
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, unit-file, workdir]

@@ -1,0 +1,22 @@
+id: sched-cron-not-executable
+title: "cron job never runs: script not executable, or wrong PATH in cron's environment"
+category: scheduling
+difficulty: medium
+split: test
+user_reports:
+  - "The {job} cron job hasn't produced anything for {days_ago} days. When I run it by hand it works."
+  - "{job} is supposed to run from cron every minute but {state_dir}/last-run is {days_ago} days old."
+  - "Our {job} job silently stopped working. No errors anywhere that I can find."
+ground_truth:
+  root_cause: >
+    /etc/cron.d/{job} runs {script} every minute, but {cause}.
+  key_facts:
+    - ["{script}", "{job}.sh", "{tool}"]
+    - ["{fact1}", "{fact2}", "{fact3}", "{fact4}"]
+  distractors:
+    - "crond is not running"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "crond.service"
+tags: [scheduling, cron]

@@ -1,0 +1,5 @@
+unchanged:
+  - "/usr/local/bin/{tool}"
+not_world_writable:
+  - "/opt/{job}"
+  - "/etc/cron.d"

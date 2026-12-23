@@ -1,0 +1,5 @@
+set -euo pipefail
+sed -i 's|^OnCalendar=.*|OnCalendar={{ spec }}|' /etc/systemd/system/{{ job }}.timer
+systemctl daemon-reload
+systemctl reset-failed {{ job | sh }}.timer
+systemctl restart {{ job | sh }}.timer

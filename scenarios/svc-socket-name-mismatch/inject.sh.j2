@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The service moves to socket activation. The socket is named after the product, the service
+# unit after the daemon, and the socket does not say which service it starts, so systemd looks
+# for {{ service }}.service, which does not exist.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ daemon }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+UNIT
+cat > /etc/systemd/system/{{ service }}.socket <<'UNIT'
+[Unit]
+Description={{ description }} socket
+
+[Socket]
+ListenStream={{ port }}
+
+[Install]
+WantedBy=sockets.target
+UNIT
+systemctl daemon-reload
+systemctl enable {{ service | sh }}.socket
+systemctl start {{ service | sh }}.socket 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

@@ -1,0 +1,5 @@
+set -euo pipefail
+sed -i 's/^ListenStream=.*/&\nService={{ daemon }}.service/' /etc/systemd/system/{{ service }}.socket
+systemctl daemon-reload
+systemctl reset-failed {{ service | sh }}.socket
+systemctl restart {{ service | sh }}.socket

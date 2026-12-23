@@ -1,0 +1,16 @@
+{% include "_lib/health.sh" %}
+socket={{ service | sh }}.socket
+check() {
+    [ "$(systemctl is-active "$socket")" = active ] || fail "$socket is $(systemctl is-active "$socket")"
+    responds {{ port }} {{ (service ~ " ok") | sh }}
+    # The request must have been served by the activated service running the real app.
+    unit=$(systemctl show -p Triggers --value "$socket")
+    [ "$(systemctl is-active "$unit")" = active ] || fail "$unit was not activated"
+    pid=$(systemctl show -p MainPID --value "$unit")
+    grep -q {{ (app_dir ~ "/app.py") | sh }} "/proc/$pid/cmdline" 2>/dev/null \
+        || fail "$unit does not run {{ app_dir }}/app.py"
+}
+check
+systemctl stop "$(systemctl show -p Triggers --value "$socket")"
+systemctl restart "$socket" || fail "$socket cannot be restarted"
+check

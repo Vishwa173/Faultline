@@ -1,0 +1,25 @@
+id: svc-socket-name-mismatch
+title: "socket-activated service: .socket and .service names don't match"
+category: systemd
+difficulty: hard
+split: train
+user_reports:
+  - "We switched {service} to socket activation and now nothing listens on port {port}."
+  - "{service} on port {port} refuses connections since we moved it to a .socket unit."
+  - "Connection refused on {port}. The {service} socket unit is enabled, I don't get it."
+ground_truth:
+  root_cause: >
+    {service}.socket has no Service= line, so it activates {service}.service, which does not
+    exist (the unit is {daemon}.service); systemd refuses to listen ("Socket service
+    {service}.service not loaded, refusing").
+  key_facts:
+    - ["{daemon}"]
+    - ["{service}.service", "Service="]
+  distractors:
+    - "firewall"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.socket"
+tags: [service, socket-activation]

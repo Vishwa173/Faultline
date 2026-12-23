@@ -1,0 +1,5 @@
+set -euo pipefail
+sed -i 's|^WorkingDirectory=.*|WorkingDirectory={{ work_dir }}|' /etc/systemd/system/{{ service }}.service
+systemctl daemon-reload
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

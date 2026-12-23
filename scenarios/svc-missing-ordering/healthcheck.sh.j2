@@ -1,0 +1,7 @@
+{% include "_lib/health.sh" %}
+# A cold start, as at boot: both stopped, then only the service started.
+systemctl stop {{ service | sh }}.service {{ db | sh }}.service
+systemctl reset-failed {{ service | sh }}.service 2>/dev/null
+systemctl start {{ service | sh }}.service || fail "{{ service }} fails to start"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+wait_stable {{ db | sh }}.service

@@ -1,0 +1,9 @@
+{% include "_lib/health.sh" %}
+timer={{ job | sh }}.timer
+[ "$(systemctl is-active "$timer")" = active ] || fail "$timer is $(systemctl is-active "$timer")"
+[ "$(systemctl is-enabled "$timer")" = enabled ] || fail "$timer is not enabled"
+# The intended schedule, not just any schedule.
+systemctl show -p TimersCalendar --value "$timer" | grep -qF 'OnCalendar={{ normalised }} ;' \
+    || fail "$timer does not run at {{ spec }}: $(systemctl show -p TimersCalendar --value "$timer")"
+systemctl restart "$timer" || fail "$timer cannot be restarted"
+[ "$(systemctl is-active "$timer")" = active ] || fail "$timer did not stay active"

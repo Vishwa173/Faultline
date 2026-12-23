@@ -1,0 +1,25 @@
+id: svc-missing-ordering
+title: "missing After=: the app starts before its local database is ready"
+category: systemd
+difficulty: hard
+split: train
+user_reports:
+  - "After every reboot {service} is dead. If I start it by hand a minute later it works fine."
+  - "{service} never survives a reboot. Manual start always works."
+  - "{service} fails at boot with a connection error to its database, but the database is running when I look."
+ground_truth:
+  root_cause: >
+    {service}.service has Wants={db}.service but no After={db}.service, so systemd starts both
+    at the same time; {service} connects before {db} is ready (it needs about {db_delay}
+    seconds) and exits with "Connection refused".
+  key_facts:
+    - ["After=", "ordering", "start order", "startup order", "boot order", "starts before", "started before", "start before", "race"]
+    - ["{db}"]
+  distractors:
+    - "firewall"
+    - "port already in use"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [service, dependency, ordering]
