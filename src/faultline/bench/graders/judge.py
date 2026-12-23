@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from faultline.backends import ModelBackend
 from faultline.bench.gen import Instance, TemplateError, generate
-from faultline.bench.harness import load_results
+from faultline.bench.harness import TrialResult, load_results
 from faultline.prompts import load_prompt
 from faultline.tools import ToolArgs, function_schema
 
@@ -160,11 +160,15 @@ def judge_results(
     """
     jid = judge_id(prompt_id, backend.model)
     errors: list[str] = []
-    todo = [
-        r
-        for r in load_results(out_dir)
-        if not judgement_path(out_dir, jid, r.template_id, r.seed, r.trial).exists()
-    ]
+
+    def judged(r: TrialResult) -> bool:
+        """Judged already, for this run: a judgement of a rerun trial's old run does not count."""
+        path = judgement_path(out_dir, jid, r.template_id, r.seed, r.trial)
+        if not path.exists():
+            return False
+        return Judgement.model_validate_json(path.read_text()).instance_digest == r.instance_digest
+
+    todo = [r for r in load_results(out_dir) if not judged(r)]
     progress(f"{jid}: judging {len(todo)} trials")
     for n, r in enumerate(todo, 1):
         label = f"[{n}/{len(todo)}] {r.template_id} seed {r.seed} trial {r.trial}"

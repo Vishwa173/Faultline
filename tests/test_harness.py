@@ -148,6 +148,35 @@ def test_results_resume_instead_of_rerunning(tmp_path):
     assert "1 already done, running 3" in lines[0]
 
 
+def _make_stale(tmp_path, inst):
+    path = harness.result_path(tmp_path, inst, 0)
+    r = harness.TrialResult.model_validate_json(path.read_text())
+    path.write_text(r.model_copy(update={"instance_digest": "0" * 64}).model_dump_json())
+
+
+def test_stale_results_are_archived_and_rerun(tmp_path):
+    run(tmp_path)
+    stale = INSTANCES[1]
+    _make_stale(tmp_path, stale)
+    results, _, boxes, lines = run(tmp_path)
+    assert len(boxes) == 1 and boxes[0].inst == stale
+    assert "3 already done, running 1 (1 stale)" in lines[0]
+    assert all(r.instance_digest == generate(r.template_id, r.seed).digest for r in results)
+    archived = tmp_path / "stale" / stale.template_id / f"{stale.seed}-0-000000000000.json"
+    assert archived.exists() and archived.with_suffix(".jsonl").exists()
+    # The archive is not read as results.
+    assert len(harness.load_results(tmp_path)) == 4
+
+
+def test_limit_leaves_stale_results_it_does_not_rerun(tmp_path):
+    run(tmp_path)
+    for inst in INSTANCES[:2]:
+        _make_stale(tmp_path, inst)
+    _, _, boxes, _ = run(tmp_path, limit=1)
+    assert len(boxes) == 1
+    assert harness.result_path(tmp_path, INSTANCES[1], 0).exists(), "not archived: not rerun"
+
+
 def test_a_wrong_answer_is_a_result_not_a_retry(tmp_path):
     results, errors, _, _ = run(tmp_path, correct=False)
     assert errors == [] and len(results) == 4

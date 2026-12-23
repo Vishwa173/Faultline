@@ -7,7 +7,9 @@ For each (template, seed) of a config's split, and each trial:
 
 Each trial writes ``runs/<config>/<template>/<seed>-<trial>.json`` and its JSONL trace beside
 it. The result file is written last and atomically, so it exists only for a finished trial: a
-rerun of the same config skips finished trials and redoes the rest (resume). Infrastructure
+rerun of the same config skips finished trials and redoes the rest (resume). A finished trial
+whose instance digest no longer matches its template (the template changed since) is stale: its
+result and trace move to ``runs/<config>/stale/`` and the trial is run again. Infrastructure
 errors (the model server down, a sandbox that will not start) leave no result file, so they are
 retried by the next run. A bad agent run is a result, never retried: retrying until it passes
 would inflate the score.
@@ -244,6 +246,29 @@ def run_trial(
     return result
 
 
+def _status(path: Path, inst: Instance) -> Literal["todo", "done", "stale"]:
+    """``done`` if ``path`` holds a finished result for exactly this instance, ``stale`` if it
+    holds one for an older version of the template, else ``todo``."""
+    if not path.exists():
+        return "todo"
+    old = TrialResult.model_validate_json(path.read_text()).instance_digest
+    return "done" if old == inst.digest else "stale"
+
+
+def archive_stale(out_dir: Path, inst: Instance, trial: int) -> Path:
+    """Move a stale result and its trace to ``stale/``, named by their old digest. Returns the
+    archived result path."""
+    path = result_path(out_dir, inst, trial)
+    old = TrialResult.model_validate_json(path.read_text()).instance_digest[:12]
+    dest = out_dir / "stale" / inst.template_id / f"{inst.seed}-{trial}-{old}.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    trace = path.with_suffix(".jsonl")
+    if trace.exists():
+        trace.replace(dest.with_suffix(".jsonl"))
+    path.replace(dest)
+    return dest
+
+
 def load_results(out_dir: Path) -> list[TrialResult]:
     return [
         TrialResult.model_validate_json(p.read_text()) for p in sorted(out_dir.glob("*/*.json"))
@@ -260,11 +285,17 @@ def run_bench(
 ) -> tuple[list[TrialResult], list[str]]:
     """Run every unfinished trial of ``cfg``. Returns all results and the infrastructure errors."""
     trials = [(inst, t) for inst in instances(cfg) for t in range(cfg.trials)]
-    todo = [(inst, t) for inst, t in trials if not result_path(out_dir, inst, t).exists()]
+    status = [_status(result_path(out_dir, inst, t), inst) for inst, t in trials]
+    todo = [trial for trial, st in zip(trials, status, strict=True) if st != "done"]
+    n_stale = status.count("stale")
     if limit is not None:
         todo = todo[:limit]
+    # Archive only the stale trials that are about to rerun, so --limit leaves the rest in place.
+    for inst, t in todo:
+        if result_path(out_dir, inst, t).exists():
+            archive_stale(out_dir, inst, t)
     progress(f"{cfg.name}: {len(trials)} trials, {len(trials) - len(todo)} already done, "
-             f"running {len(todo)}")  # fmt: skip
+             f"running {len(todo)} ({n_stale} stale)")  # fmt: skip
     errors: list[str] = []
     with ThreadPoolExecutor(max_workers=cfg.parallel) as pool:
         futures = {

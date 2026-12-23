@@ -130,6 +130,20 @@ def test_judge_results_is_resumable_and_skips_changed_templates(tmp_path):
     assert len(harness.load_results(tmp_path)) == 3
 
 
+def test_a_rerun_trial_is_judged_again(tmp_path):
+    # Judged while the template was older; the harness has since rerun the trial.
+    write_results(tmp_path, [result(INST, digest="old")])
+    old = J.judge(INST, diagnosis(), ScriptedJudge(verdict("pass")))
+    path = J.judgement_path(tmp_path, "judge_v1-fake-judge", INST.template_id, INST.seed, 0)
+    path.parent.mkdir(parents=True)
+    path.write_text(old.model_copy(update={"instance_digest": "old"}).model_dump_json())
+    write_results(tmp_path, [result(INST)])
+    judged, errors = J.judge_results(tmp_path, ScriptedJudge(verdict("fail")), progress=print)
+    assert errors == [] and [(j.verdict, j.instance_digest) for j in judged] == [
+        ("fail", INST.digest)
+    ]
+
+
 def test_failed_judgements_are_not_saved(tmp_path):
     write_results(tmp_path, [result(INST)])
     _, errors = J.judge_results(tmp_path, ScriptedJudge("a", "b", "c"), progress=lambda line: None)
