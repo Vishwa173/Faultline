@@ -13,7 +13,11 @@ ground_truth:
     systemctl daemon-reload was never run, so systemd still runs the old definition
     and the service keeps listening on port {old_port}.
   key_facts:
-    - ["daemon-reload", "daemon reload", "reload the systemd", "reload systemd"]
+    # cause: aliases count only in the root cause: systemctl status prints "outdated".
+    - ["daemon-reload", "daemon reload", "reload the systemd", "reload systemd",
+       "cause:outdated cached", "cause:loaded is outdated", "cause:outdated version",
+       "cause:outdated configuration", "cause:outdated unit", "cause:stale version",
+       "cause:stale cached", "cause:not been reloaded", "cause:never reloaded"]
   distractors:
     - "firewall"
     - "port already in use"

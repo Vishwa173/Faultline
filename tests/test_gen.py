@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from faultline.bench.gen import Instance, TemplateError, generate, list_templates, main
+from faultline.bench.graders.rules import alias_text
 from faultline.bench.noise import NOISE_PORTS, NOISE_SERVICES
 
 needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
@@ -204,7 +205,7 @@ def test_catalogue_reports_never_name_the_cause(tid):
         report = inst.user_report.lower()
         for group in inst.ground_truth.key_facts:
             for alias in group:
-                assert alias.lower() not in report, (seed, alias, inst.user_report)
+                assert alias_text(alias).lower() not in report, (seed, alias, inst.user_report)
 
 
 @pytest.mark.parametrize("tid", CATALOGUE)

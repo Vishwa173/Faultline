@@ -45,6 +45,20 @@ def test_a_missing_key_fact_fails():
     assert g.key_facts == [True, False] and not g.passed
 
 
+RELOAD = generate("svc-daemon-reload-missing", 0)
+
+
+def test_cause_only_aliases_count_in_the_root_cause():
+    d = diagnosis("systemd still runs an outdated cached version of the unit.", category="systemd")
+    assert grade(RELOAD, d, [True], []).passed
+
+
+def test_cause_only_aliases_do_not_count_in_the_evidence():
+    quote = "the version systemd has loaded is outdated"
+    d = diagnosis("The firewall blocks the new port.", quote=quote, category="network")
+    assert grade(RELOAD, d, [True], []).key_facts == [False]
+
+
 def test_naming_a_distractor_as_the_cause_fails():
     d = diagnosis(f"ExecStart names {BAD}; also the port already in use blocks it.")
     g = grade(INST, d, [True], [])

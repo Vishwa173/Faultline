@@ -3,6 +3,9 @@
 A diagnosis passes when it was submitted, matches every key-fact group of the ground truth (by
 any one alias, in the root cause or the evidence), and does not name a distractor as its root
 cause. That is the question a human labeller and the LLM judge answer: is the root cause right?
+An alias written ``cause:<words>`` counts only in the root cause. It is for words that tool
+output prints whether or not the agent understood them (systemd's "the version systemd has
+loaded is outdated"), so quoting that output as evidence cannot pass a wrong diagnosis.
 The category, evidence grounding and rejected tool calls are reported beside the verdict, not
 folded into it: they are metrics of their own. ``passed`` is computed from the stored fields, so
 results written under an earlier rule are regraded when they are loaded.
@@ -84,8 +87,22 @@ class RuleGrade(BaseModel):
         return not all(self.grounded)
 
 
+CAUSE_ONLY = "cause:"
+
+
 def _norm(text: str) -> str:
     return " ".join(text.lower().split())
+
+
+def alias_text(alias: str) -> str:
+    """The words of an alias, without its ``cause:`` marker."""
+    return alias.removeprefix(CAUSE_ONLY)
+
+
+def _matches(alias: str, cause: str, text: str) -> bool:
+    if alias.startswith(CAUSE_ONLY):
+        return _norm(alias_text(alias)) in cause
+    return _norm(alias) in text
 
 
 def grade(
@@ -115,7 +132,7 @@ def grade(
 
     cause = _norm(diagnosis.root_cause)
     text = " ".join([cause, *(_norm(e.quote) for e in diagnosis.evidence)])
-    key_facts = [any(_norm(alias) in text for alias in group) for group in gt.key_facts]
+    key_facts = [any(_matches(a, cause, text) for a in group) for group in gt.key_facts]
     distractor = next((d for d in gt.distractors if _norm(d) in cause), None)
     accepted = inst.accepted_categories or [inst.category]
     category_ok = None if inst.category == "log-replay" else diagnosis.category in accepted
