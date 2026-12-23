@@ -11,6 +11,7 @@ from faultline.executors.podman import (
     PodmanExecutor,
     Sandbox,
     SandboxSpec,
+    TmpfsVolume,
     leftover_sandboxes,
     remove_sandboxes,
 )
@@ -217,6 +218,49 @@ def test_keep_leaves_the_container_running():
     assert all(argv[1] != "rm" for argv, _ in host.calls)
 
 
+TMPFS = (TmpfsVolume("/var/lib/x", "4m", inodes=64), TmpfsVolume("/srv/y", "1m"))
+
+
+def test_tmpfs_volumes_are_created_mounted_and_removed_with_the_sandbox():
+    ok = ExecResult("", "", 0)
+    box, host, _ = sandbox(
+        ok, ok, ExecResult("id\n", "", 0), ExecResult("running\n", "", 0), ok, ok,
+        spec=SandboxSpec(tmpfs=TMPFS),
+    )  # fmt: skip
+    with box:
+        pass
+    argvs = [argv for argv, _ in host.calls]
+    assert argvs[0][:3] == ["podman", "volume", "create"]
+    assert "o=size=4m,nr_inodes=64" in argvs[0] and argvs[0][-1] == "fl-test-v0"
+    assert f"{SANDBOX_LABEL}=1" in argvs[0]
+    assert "o=size=1m" in argvs[1] and argvs[1][-1] == "fl-test-v1"
+    assert "--volume=fl-test-v0:/var/lib/x" in argvs[2] and "--volume=fl-test-v1:/srv/y" in argvs[2]
+    assert argvs[-2][:2] == ["podman", "rm"]
+    assert argvs[-1] == ["podman", "volume", "rm", "--force", "fl-test-v0", "fl-test-v1"]
+
+
+def test_a_failed_volume_leaves_no_volumes_and_starts_no_container():
+    box, host, _ = sandbox(
+        ExecResult("", "", 0), ExecResult("", "Error: bad option", 125), ExecResult("", "", 0),
+        spec=SandboxSpec(tmpfs=TMPFS),
+    )  # fmt: skip
+    with pytest.raises(ExecutorError, match="fl-test-v1.*bad option"):
+        box.start()
+    argvs = [argv for argv, _ in host.calls]
+    assert argvs[-1] == ["podman", "volume", "rm", "--force", "fl-test-v0"]
+    assert all(argv[1] != "run" for argv in argvs)
+
+
+def test_a_failed_run_removes_its_volumes():
+    box, host, _ = sandbox(
+        ExecResult("", "", 0), ExecResult("", "Error: image not known", 125),
+        ExecResult("", "", 0), spec=SandboxSpec(tmpfs=TMPFS[:1]),
+    )  # fmt: skip
+    with pytest.raises(ExecutorError, match="image not known"):
+        box.start()
+    assert host.calls[-1][0] == ["podman", "volume", "rm", "--force", "fl-test-v0"]
+
+
 def test_failed_units_are_listed():
     listing = "webapp.service loaded failed failed Demo web application\n"
     box, _, _ = sandbox(ExecResult(listing, "", 0))
@@ -279,4 +323,7 @@ def test_remove_sandboxes_forces_removal_and_skips_an_empty_list():
     remove_sandboxes([], host=host)
     assert host.ran == []
     remove_sandboxes(["fl-a1", "fl-b2"], host=host)
-    assert host.ran == [["podman", "rm", "--force", "--time", "0", "fl-a1", "fl-b2"]]
+    assert host.ran == [
+        ["podman", "rm", "--force", "--time", "0", "fl-a1", "fl-b2"],
+        ["podman", "volume", "prune", "--force", "--filter", f"label={SANDBOX_LABEL}=1"],
+    ]

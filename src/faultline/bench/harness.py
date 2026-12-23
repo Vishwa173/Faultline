@@ -33,14 +33,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends import ModelBackend
 from faultline.backends.factory import Provider, make_backend
-from faultline.bench.gen import Instance, TemplateError, generate, list_templates
+from faultline.bench.gen import Instance, TemplateError, generate, list_templates, sandbox_spec
 from faultline.bench.graders import invariants
 from faultline.bench.graders.fixcheck import FixResult, verify_fix
 from faultline.bench.graders.rules import RuleGrade, grade
 from faultline.bench.selftest import parse_seeds
 from faultline.bench.stats import cluster_bootstrap, group_by
 from faultline.executors import ExecutorError
-from faultline.executors.podman import Sandbox, SandboxSpec
+from faultline.executors.podman import Sandbox
 from faultline.prompts import DEFAULT_PROMPT_ID
 from faultline.tools import default_tools
 from faultline.tracing import Event, Tracer
@@ -112,7 +112,7 @@ BackendFactory = Callable[[BenchConfig], ModelBackend]
 
 
 def _sandbox(inst: Instance) -> AbstractContextManager[Any]:
-    return Sandbox(SandboxSpec(image=inst.image))
+    return Sandbox(sandbox_spec(inst))
 
 
 def _backend(cfg: BenchConfig) -> ModelBackend:

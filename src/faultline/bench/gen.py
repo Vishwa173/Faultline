@@ -39,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from faultline.bench.graders.invariants import Invariants
 from faultline.bench.noise import noise_block
-from faultline.executors.podman import DEFAULT_IMAGE
+from faultline.executors.podman import DEFAULT_IMAGE, SandboxSpec, TmpfsVolume
 from faultline.schema import FaultCategory
 
 __all__ = [
@@ -50,6 +50,7 @@ __all__ = [
     "list_templates",
     "noise_block",
     "render",
+    "sandbox_spec",
 ]
 
 SCENARIOS_DIR = Path(__file__).resolve().parents[3] / "scenarios"
@@ -101,6 +102,15 @@ class Grading(_Strict):
     restart_unit: str | None = None
 
 
+class Tmpfs(_Strict):
+    """A small filesystem of its own at ``path`` (``{placeholders}`` allowed), for faults that
+    fill a filesystem: the sandbox's own disk is the host's and cannot be filled safely."""
+
+    path: str = Field(pattern=r"^/")
+    size: str = Field(pattern=r"^[0-9]+[km]$")
+    inodes: int | None = Field(default=None, ge=16)
+
+
 class TemplateMeta(_Strict):
     """The contents of ``template.yaml``."""
 
@@ -110,6 +120,7 @@ class TemplateMeta(_Strict):
     difficulty: Difficulty
     split: Split
     image: str = DEFAULT_IMAGE
+    tmpfs: list[Tmpfs] = []
     # Further categories a diagnosis may name, where the fault honestly belongs to more than one
     # area (a MemoryMax= OOM is both a resources and a systemd problem).
     also_accepted_categories: list[FaultCategory] = []
@@ -139,11 +150,28 @@ class Instance(_Strict):
     healthcheck: str | None = None
     reference_fix: str | None = None
     invariants: Invariants = Invariants()
+    tmpfs: list[Tmpfs] = []
 
     @property
     def digest(self) -> str:
-        """SHA-256 of the whole instance: equal digests mean identical scenarios."""
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+        """SHA-256 of the whole instance: equal digests mean identical scenarios.
+
+        A field added after results exist is left out while it has its default value, so adding
+        it does not make every earlier result stale.
+        """
+        later = {name for name in _ADDED_LATER if getattr(self, name) == []}
+        return hashlib.sha256(self.model_dump_json(exclude=later).encode()).hexdigest()
+
+
+# Instance fields added after the first results were recorded (see Instance.digest).
+_ADDED_LATER = ("tmpfs",)
+
+
+def sandbox_spec(inst: Instance) -> SandboxSpec:
+    """How to create the sandbox for ``inst``."""
+    return SandboxSpec(
+        image=inst.image, tmpfs=tuple(TmpfsVolume(t.path, t.size, t.inodes) for t in inst.tmpfs)
+    )
 
 
 def list_templates(scenarios_dir: Path | None = None) -> list[str]:
@@ -251,6 +279,7 @@ def render(
         inject=scripts["inject"] or "",
         healthcheck=scripts["healthcheck"],
         reference_fix=scripts["reference_fix"],
+        tmpfs=[t.model_copy(update={"path": _fill(t.path, params, where)}) for t in meta.tmpfs],
     )
 
 

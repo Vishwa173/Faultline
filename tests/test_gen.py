@@ -1,5 +1,6 @@
 """Scenario template loading and rendering, with throwaway templates and the real catalogue."""
 
+import hashlib
 import shutil
 import subprocess
 import textwrap
@@ -7,7 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from faultline.bench.gen import Instance, TemplateError, generate, list_templates, main
+from faultline.bench.gen import (
+    Instance,
+    TemplateError,
+    generate,
+    list_templates,
+    main,
+    sandbox_spec,
+)
 from faultline.bench.graders.rules import alias_text
 from faultline.bench.noise import NOISE_PORTS, NOISE_SERVICES
 
@@ -258,3 +266,18 @@ def test_catalogue_templates_name_the_unit_to_restart(tid):
     inst = generate(tid, 0)
     assert inst.grading.restart_unit == f"{inst.params['service']}.service"
     assert inst.category in inst.accepted_categories
+
+
+def test_tmpfs_is_rendered_and_left_out_of_the_digest_when_empty(tmp_path):
+    yaml_text = TEMPLATE_YAML.format(id="demo-missing-file")
+    yaml_text += "tmpfs:\n  - {path: '/var/lib/{service}', size: 2m, inodes: 64}\n"
+    make_template(tmp_path, **{"template.yaml": yaml_text})
+    inst = generate("demo-missing-file", 0, tmp_path)
+    service = inst.params["service"]
+    assert [(t.path, t.size, t.inodes) for t in inst.tmpfs] == [(f"/var/lib/{service}", "2m", 64)]
+    assert sandbox_spec(inst).tmpfs[0].options() == "size=2m,nr_inodes=64"
+    # An instance without tmpfs hashes as it did before the field existed.
+    plain = inst.model_copy(update={"tmpfs": []})
+    old_dump = plain.model_dump_json(exclude={"tmpfs"})
+    assert plain.digest == hashlib.sha256(old_dump.encode()).hexdigest()
+    assert inst.digest != plain.digest

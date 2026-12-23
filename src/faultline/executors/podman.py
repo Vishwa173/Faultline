@@ -97,6 +97,26 @@ class PodmanExecutor:
 
 
 @dataclass(frozen=True)
+class TmpfsVolume:
+    """A small tmpfs at ``path``: a filesystem of its own that a scenario can fill up.
+
+    The sandbox cannot mount anything itself (no CAP_SYS_ADMIN), and ``podman run --tmpfs``
+    accepts no inode limit, so each one is a Podman volume with tmpfs options, created with the
+    sandbox and removed with it.
+    """
+
+    path: str
+    size: str  # e.g. "4m"
+    inodes: int | None = None
+
+    def options(self) -> str:
+        opts = [f"size={self.size}"]
+        if self.inodes is not None:
+            opts.append(f"nr_inodes={self.inodes}")
+        return ",".join(opts)
+
+
+@dataclass(frozen=True)
 class SandboxSpec:
     """How a sandbox container is created. The defaults isolate it from the host."""
 
@@ -107,7 +127,18 @@ class SandboxSpec:
     # No network by default: the loopback interface still exists, so services can listen
     # and be checked, but nothing in the container can reach the host or the internet.
     network: str = "none"
+    tmpfs: tuple[TmpfsVolume, ...] = ()
     extra_args: tuple[str, ...] = ()
+
+    def volume_names(self, name: str) -> list[str]:
+        return [f"{name}-v{i}" for i in range(len(self.tmpfs))]
+
+    def volume_create_args(self, name: str) -> list[list[str]]:
+        return [
+            ["volume", "create", "--label", f"{SANDBOX_LABEL}=1", "--opt", "type=tmpfs",
+             "--opt", "device=tmpfs", "--opt", f"o={vol.options()}", vol_name]
+            for vol, vol_name in zip(self.tmpfs, self.volume_names(name), strict=True)
+        ]  # fmt: skip
 
     def run_args(self, name: str) -> list[str]:
         return [
@@ -132,6 +163,10 @@ class SandboxSpec:
             # setuid programs (su, sudo) cannot raise privileges; systemd starts services as
             # their users by itself, so the image still boots normally.
             "--security-opt=no-new-privileges",
+            *(
+                f"--volume={vol_name}:{vol.path}"
+                for vol, vol_name in zip(self.tmpfs, self.volume_names(name), strict=True)
+            ),
             *self.extra_args,
             self.image,
         ]
@@ -168,12 +203,15 @@ class Sandbox:
     def __post_init__(self) -> None:
         self._root = PodmanExecutor(self.name, podman=self.podman, host=self.host)
         self._started = False
+        self._volumes: list[str] = []
 
     def start(self) -> StartupTiming:
         """Create the container and wait until systemd has finished booting."""
         t0 = self.clock()
+        self._create_volumes()
         created = self.host.run([self.podman, *self.spec.run_args(self.name)], timeout=60)
         if created.returncode != 0:
+            self._remove_volumes()
             detail = created.stderr.strip() or f"exit code {created.returncode}"
             raise ExecutorError(f"cannot start a container from {self.spec.image!r}: {detail}")
         self._started = True
@@ -185,6 +223,20 @@ class Sandbox:
             raise
         self.timing = StartupTiming(created_s, self.clock() - t0, polls, state)
         return self.timing
+
+    def _create_volumes(self) -> None:
+        for args in self.spec.volume_create_args(self.name):
+            result = self.host.run([self.podman, *args], timeout=30)
+            if result.returncode != 0:
+                self._remove_volumes()
+                detail = result.stderr.strip() or f"exit code {result.returncode}"
+                raise ExecutorError(f"cannot create the sandbox volume {args[-1]!r}: {detail}")
+            self._volumes.append(args[-1])
+
+    def _remove_volumes(self) -> None:
+        if self._volumes and not self.keep:
+            self.host.run([self.podman, "volume", "rm", "--force", *self._volumes], timeout=60)
+            self._volumes = []
 
     def _wait_for_boot(self, t0: float) -> tuple[str, int]:
         polls = 0
@@ -222,6 +274,7 @@ class Sandbox:
         # The container is disposable, so it is killed at once instead of shut down cleanly.
         self.host.run([self.podman, "rm", "--force", "--time", "0", self.name], timeout=60)
         self._started = False
+        self._remove_volumes()
 
     def __enter__(self) -> Self:
         self.start()
@@ -260,3 +313,5 @@ def remove_sandboxes(
     if result.returncode != 0:
         detail = result.stderr.strip() or f"exit code {result.returncode}"
         raise ExecutorError(f"cannot remove sandboxes: {detail}")
+    # Their tmpfs volumes are now unused; prune removes only volumes no container uses.
+    host.run([podman, "volume", "prune", "--force", "--filter", f"label={SANDBOX_LABEL}=1"], 60)

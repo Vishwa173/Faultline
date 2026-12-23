@@ -24,11 +24,11 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from faultline.bench.gen import Instance, TemplateError, generate, list_templates
+from faultline.bench.gen import Instance, TemplateError, generate, list_templates, sandbox_spec
 from faultline.bench.graders import invariants
 from faultline.bench.graders.fixcheck import restart_script
 from faultline.executors import ExecResult, Executor, ExecutorError
-from faultline.executors.podman import Sandbox, SandboxSpec
+from faultline.executors.podman import Sandbox
 
 _SCRIPT_TIMEOUT_S = 120
 
@@ -41,7 +41,7 @@ SandboxFactory = Callable[[Instance], AbstractContextManager[_Box]]
 
 
 def _sandbox(inst: Instance) -> AbstractContextManager[_Box]:
-    return Sandbox(SandboxSpec(image=inst.image))
+    return Sandbox(sandbox_spec(inst))
 
 
 @dataclass

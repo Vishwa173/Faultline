@@ -14,7 +14,7 @@ from rich.text import Text
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends.factory import BackendConfigError, Provider, make_backend
 from faultline.backends.openai_compat import OpenAICompatBackend
-from faultline.bench.gen import Instance, TemplateError, generate
+from faultline.bench.gen import Instance, TemplateError, generate, sandbox_spec
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
 from faultline.executors.podman import DEFAULT_IMAGE, PodmanExecutor, Sandbox, SandboxSpec
@@ -198,7 +198,8 @@ def diagnose(
         executor: Executor = LocalExecutor()
         try:
             if image:
-                sandbox = Sandbox(SandboxSpec(image=image), keep=keep)
+                spec = sandbox_spec(instance) if instance else SandboxSpec(image=image)
+                sandbox = Sandbox(spec, keep=keep)
                 timing = stack.enter_context(sandbox).timing
                 assert timing is not None
                 tracer.emit("sandbox", container=sandbox.name, image=image, **vars(timing))
