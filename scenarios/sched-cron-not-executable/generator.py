@@ -33,7 +33,5 @@ def generate(seed: int) -> Instance:
             "fact1": "PATH", "fact2": "/usr/local/bin", "fact3": "command not found",
             "fact4": "not in path",
         }  # fmt: skip
-    params["noise_commands"] = noise_block(
-        rng, level=rng.choice([1, 2, 3]), exclude=[job, "crond"]
-    )
+    params["noise_commands"] = noise_block(rng, level=rng.choice([1, 2, 3]), exclude=[job, "crond"])
     return render("sched-cron-not-executable", params, seed=seed, report_rng=rng)

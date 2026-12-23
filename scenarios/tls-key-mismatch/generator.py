@@ -7,8 +7,9 @@ from faultline.bench.params import tls_service
 def generate(seed: int) -> Instance:
     rng = instance_rng("tls-key-mismatch", seed)
     params = tls_service(rng)
+    suffix = rng.choice(["2027", "renewed", "new"])
     params |= {
-        "new_key": f"/etc/pki/tls/private/{params['service']}-{rng.choice(['2027', 'renewed', 'new'])}.key",
+        "new_key": f"/etc/pki/tls/private/{params['service']}-{suffix}.key",
         "noise_commands": noise_block(
             rng, level=rng.choice([1, 2, 3]), exclude=[params["service"], params["probe"]]
         ),
