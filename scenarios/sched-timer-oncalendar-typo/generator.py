@@ -7,7 +7,7 @@ JOBS = ("report-export", "db-snapshot", "cache-purge", "log-archive")
 SCHEDULES = (
     ("daily", "*-*-* 00:00:00", "dialy", "dialy"),
     ("*-*-* 02:30:00", "*-*-* 02:30:00", "*-*-* 25:30:00", "25:30"),
-    ("Mon..Fri *-*-* 06:00:00", "Mon..Fri *-*-* 06:00:00", "Mon..Fir *-*-* 06:00:00", "Fir"),
+    ("Mon..Fri *-*-* 06:00:00", "Mon..Fri *-*-* 06:00:00", "Mon..Fir *-*-* 06:00:00", "Mon..Fir"),
     ("hourly", "*-*-* *:00:00", "houlry", "houlry"),
 )
 

@@ -15,7 +15,8 @@ ground_truth:
     freed and the filesystem holding {log_dir} stays full; {service} fails with "No space
     left on device" when it writes {log_file}.
   key_facts:
-    - ["deleted", "still open", "held open", "holds it open", "open file handle", "open handle"]
+    # Not "deleted": the users say they deleted it; the cause is that it is still open.
+    - ["still open", "held open", "holds it open", "keeps it open", "kept open", "still holds", "still has it open", "open file handle", "open handle", "file descriptor", "(deleted)"]
     - ["{shipper}"]
   distractors:
     - "inode"

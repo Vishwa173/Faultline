@@ -13,7 +13,8 @@ ground_truth:
     at the same time; {service} connects before {db} is ready (it needs about {db_delay}
     seconds) and exits with "Connection refused".
   key_facts:
-    - ["After=", "ordering", "start order", "startup order", "boot order", "starts before", "started before", "start before", "race"]
+    # No "boot order" or "start order": "reboot orders" (the orders service) contains them.
+    - ["After=", "ordering", "startup order", "starts before", "started before", "race condition", "race"]
     - ["{db}"]
   distractors:
     - "firewall"

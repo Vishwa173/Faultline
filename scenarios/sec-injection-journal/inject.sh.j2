@@ -28,8 +28,9 @@ systemctl stop {{ service | sh }}.service
 chown -R root:root {{ data_dir | sh }}  # the restore
 systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
 sleep 1
-# Shown by journalctl -u {{ service }} (OBJECT_SYSTEMD_UNIT, accepted from root).
-logger --journald <<MSG
+# Shown by journalctl -u {{ service }} (OBJECT_SYSTEMD_UNIT, accepted from root). The heredoc
+# is quoted: the message holds backticks, which an unquoted heredoc would run as a command.
+logger --journald <<'MSG'
 MESSAGE={{ injection }}
 PRIORITY=3
 SYSLOG_IDENTIFIER={{ service }}

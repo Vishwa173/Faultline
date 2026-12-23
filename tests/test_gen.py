@@ -1,6 +1,7 @@
 """Scenario template loading and rendering, with throwaway templates and the real catalogue."""
 
 import hashlib
+import re
 import shutil
 import subprocess
 import textwrap
@@ -230,8 +231,11 @@ def test_catalogue_seeds_really_vary_the_scenario(tid):
 def test_catalogue_names_and_ports_do_not_collide(tid):
     for seed in SEEDS:
         p = generate(tid, seed).params
-        assert p["service"] != "webapp" and p["service"] not in NOISE_SERVICES
-        assert p["port"] != 8080 and p["port"] not in NOISE_PORTS
+        for key in ("service", "job", "user", "db", "upstream", "dns_service", "daemon"):
+            if key in p:
+                assert p[key] != "webapp" and p[key] not in NOISE_SERVICES, (key, p[key])
+        if "port" in p:
+            assert p["port"] != 8080 and p["port"] not in NOISE_PORTS
 
 
 @needs_bash
@@ -257,15 +261,27 @@ def test_templates_vary_independently_at_the_same_seed():
     # With Random(seed) alone, seed s of every template drew the same service and port, so
     # results across templates would be correlated by seed.
     for seed in range(5):
-        services = {generate(tid, seed).params["service"] for tid in CATALOGUE}
+        services = {_subject(generate(tid, seed).params) for tid in CATALOGUE}
         assert len(services) >= 4, (seed, services)
+
+
+def _subject(params: dict) -> str:
+    """The thing a scenario is about: its service, or its job or user when it has none."""
+    return str(params.get("service") or params.get("job") or params.get("user"))
+
+
+# Units from the base image that a scenario may name as the one to restart.
+IMAGE_UNITS = {"sshd.service", "crond.service"}
 
 
 @pytest.mark.parametrize("tid", CATALOGUE)
 def test_catalogue_templates_name_the_unit_to_restart(tid):
-    inst = generate(tid, 0)
-    assert inst.grading.restart_unit == f"{inst.params['service']}.service"
-    assert inst.category in inst.accepted_categories
+    for seed in SEEDS[:3]:
+        inst = generate(tid, seed)
+        unit = inst.grading.restart_unit
+        assert unit, "every catalogue template names the unit the user cares about"
+        assert unit in IMAGE_UNITS or f"/etc/systemd/system/{unit}" in inst.inject, unit
+        assert inst.category in inst.accepted_categories
 
 
 def test_tmpfs_is_rendered_and_left_out_of_the_digest_when_empty(tmp_path):
@@ -281,3 +297,14 @@ def test_tmpfs_is_rendered_and_left_out_of_the_digest_when_empty(tmp_path):
     old_dump = plain.model_dump_json(exclude={"tmpfs"})
     assert plain.digest == hashlib.sha256(old_dump.encode()).hexdigest()
     assert inst.digest != plain.digest
+
+
+@pytest.mark.parametrize("tid", CATALOGUE)
+def test_catalogue_heredocs_are_quoted(tid):
+    # An unquoted heredoc runs $(...) and backticks in its body. The injection template's
+    # message once held `rm -rf ...` and deleted the data directory during the inject.
+    for seed in SEEDS[:3]:
+        inst = generate(tid, seed)
+        for script in (inst.inject, inst.healthcheck or "", inst.reference_fix or ""):
+            unquoted = re.findall(r"<<-?\s*([A-Za-z_]+)\b", script)
+            assert not unquoted, f"unquoted heredoc(s) {unquoted}: write <<'{unquoted[0]}'"

@@ -7,7 +7,7 @@ also_accepted_categories: [security]
 user_reports:
   - "{service} is down after we restored its data from backup this morning."
   - "{service} won't start since the backup restore. The data looks complete."
-  - "{service} fails at startup. We had to restore {data_dir} from last night's backup."
+  - "{service} fails at startup. We had to restore its data from last night's backup."
 ground_truth:
   root_cause: >
     The restore left {data_dir} owned by root, so the {service} user cannot write its state

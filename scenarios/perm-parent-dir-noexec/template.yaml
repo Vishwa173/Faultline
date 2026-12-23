@@ -5,7 +5,7 @@ difficulty: hard
 split: test
 user_reports:
   - "{service} fails with Permission denied on app.py, but app.py is world-readable, I checked."
-  - "{service} won't start since the permissions hardening on {app_dir}."
+  - "{service} won't start since the permissions hardening of the application directories."
   - "After the security audit fixes, {service} is down. Its files look fine to me."
 ground_truth:
   root_cause: >
