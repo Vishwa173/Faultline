@@ -2,7 +2,11 @@
 {% include "_lib/health_more.sh" %}
 [ "$(systemctl is-enabled logrotate.timer)" = enabled ] || fail "logrotate.timer is not enabled"
 # What the nightly run does, forced: the rule must now rotate the service's log.
-logrotate --force /etc/logrotate.conf 2>/dev/null
-ls {{ log_dir | sh }}/{{ service }}.log.1* >/dev/null 2>&1 || fail "{{ log_file }} was not rotated"
+# Its exit status is not the test: other logs (wtmp) may already have today's rotation.
+logrotate --force /etc/logrotate.conf >/dev/null 2>&1 || true
+# Rotated copies are named by the system config: .log-YYYYMMDD with Fedora's dateext, .log.1
+# without it. Either way the live log must be small again.
+ls {{ log_dir | sh }}/{{ service }}.log[.-]* >/dev/null 2>&1 || fail "{{ log_file }} was not rotated"
+[ "$(stat -c %s {{ log_file | sh }})" -lt 1048576 ] || fail "{{ log_file }} is still large"
 has_room {{ log_dir | sh }}
 healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

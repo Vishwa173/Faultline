@@ -1,3 +1,2 @@
 set -euo pipefail
 sed -i '1s|.*|{{ log_dir }}/*.log {|' /etc/logrotate.d/{{ service }}
-logrotate --force /etc/logrotate.d/{{ service }}
