@@ -11,7 +11,7 @@ a second label for the same trial replaces the first.
 """
 
 import random
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -71,15 +71,22 @@ def append_label(path: Path, label: Label) -> None:
 
 
 def pick_unlabelled(
-    results: Iterable[TrialResult], labelled: Iterable[Key], n: int, seed: int = 0
+    results: Iterable[TrialResult], labels: Mapping[Key, Label], n: int, seed: int = 0
 ) -> list[TrialResult]:
     """Up to ``n`` unlabelled trials, spread across templates, in a fixed random order.
+
+    A trial whose label was made for a different instance digest (the trial was rerun after
+    its template changed) counts as unlabelled.
 
     Trials are shuffled with ``seed``, then taken round-robin by template, so the first labels
     cover as many templates as possible instead of the alphabetically first ones.
     """
-    done = set(labelled)
-    pool = [r for r in results if key_of(r) not in done]
+
+    def labelled(r: TrialResult) -> bool:
+        lab = labels.get(key_of(r))
+        return lab is not None and lab.instance_digest == r.instance_digest
+
+    pool = [r for r in results if not labelled(r)]
     random.Random(seed).shuffle(pool)
     by_template: dict[str, list[TrialResult]] = {}
     for r in pool:

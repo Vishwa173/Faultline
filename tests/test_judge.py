@@ -14,6 +14,7 @@ from faultline.bench.labels import (
     Label,
     agreement_report,
     append_label,
+    key_of,
     load_labels,
     pick_unlabelled,
 )
@@ -170,14 +171,17 @@ def test_labels_append_and_a_relabel_replaces(tmp_path):
 def test_pick_spreads_across_templates_and_skips_labelled():
     a = [result(generate("svc-user-missing", s)) for s in range(5)]
     b = [result(generate("svc-execstart-typo", s)) for s in range(5)]
-    picked = pick_unlabelled(a + b, [], 4)
+    picked = pick_unlabelled(a + b, {}, 4)
     assert (
         sorted(r.template_id for r in picked)
         == ["svc-execstart-typo"] * 2 + ["svc-user-missing"] * 2
     )
-    labelled = [(r.template_id, r.seed, r.trial) for r in a]
+    labelled = {key_of(r): make_label(r, "pass") for r in a}
     assert all(r.template_id == "svc-execstart-typo" for r in pick_unlabelled(a + b, labelled, 9))
-    assert pick_unlabelled(a + b, [], 4) == picked  # same seed, same order
+    # A label for an older run of the same trial does not count.
+    rerun = [result(generate("svc-user-missing", 0), digest="new")]
+    assert pick_unlabelled(rerun, labelled, 9) == rerun
+    assert pick_unlabelled(a + b, {}, 4) == picked  # same seed, same order
 
 
 def test_agreement_report_counts_pairs_and_lists_disagreements():
