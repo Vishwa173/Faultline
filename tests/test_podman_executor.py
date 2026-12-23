@@ -234,7 +234,10 @@ def test_tmpfs_volumes_are_created_mounted_and_removed_with_the_sandbox():
     assert "o=size=4m,nr_inodes=64" in argvs[0] and argvs[0][-1] == "fl-test-v0"
     assert f"{SANDBOX_LABEL}=1" in argvs[0]
     assert "o=size=1m" in argvs[1] and argvs[1][-1] == "fl-test-v1"
-    assert "--volume=fl-test-v0:/var/lib/x" in argvs[2] and "--volume=fl-test-v1:/srv/y" in argvs[2]
+    assert (
+        "--volume=fl-test-v0:/var/lib/x:Z" in argvs[2]
+        and "--volume=fl-test-v1:/srv/y:Z" in argvs[2]
+    )
     assert argvs[-2][:2] == ["podman", "rm"]
     assert argvs[-1] == ["podman", "volume", "rm", "--force", "fl-test-v0", "fl-test-v1"]
 

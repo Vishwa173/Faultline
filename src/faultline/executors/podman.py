@@ -163,8 +163,10 @@ class SandboxSpec:
             # setuid programs (su, sudo) cannot raise privileges; systemd starts services as
             # their users by itself, so the image still boots normally.
             "--security-opt=no-new-privileges",
+            # :Z gives each volume the container's private SELinux label; without it, root in
+            # the container may write to the volume but not chown it.
             *(
-                f"--volume={vol_name}:{vol.path}"
+                f"--volume={vol_name}:{vol.path}:Z"
                 for vol, vol_name in zip(self.tmpfs, self.volume_names(name), strict=True)
             ),
             *self.extra_args,
