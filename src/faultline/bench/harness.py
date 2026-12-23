@@ -294,7 +294,7 @@ def run_bench(
     for inst, t in todo:
         if result_path(out_dir, inst, t).exists():
             archive_stale(out_dir, inst, t)
-    progress(f"{cfg.name}: {len(trials)} trials, {len(trials) - len(todo)} already done, "
+    progress(f"{cfg.name}: {len(trials)} trials, {status.count('done')} already done, "
              f"running {len(todo)} ({n_stale} stale)")  # fmt: skip
     errors: list[str] = []
     with ThreadPoolExecutor(max_workers=cfg.parallel) as pool:

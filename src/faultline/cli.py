@@ -425,6 +425,38 @@ def label(
 
 
 @app.command()
+def report(
+    configs: Annotated[
+        list[Path], typer.Argument(help="Benchmark configs; the first is the paired baseline.")
+    ],
+    judge: Annotated[
+        str, typer.Option(help="Judge whose verdicts fill the judge column.")
+    ] = "judge_v1-gemini-3.5-flash-lite",
+    out: Annotated[Path | None, typer.Option(help="Also write the table to this file.")] = None,
+) -> None:
+    """The results table: rates with cluster bootstrap intervals, one row per config."""
+    from faultline.bench import harness
+    from faultline.bench.graders.judge import load_judgements
+    from faultline.bench.report import ConfigRun, results_table
+
+    runs = []
+    for config in configs:
+        name, out_dir = _results_dir(config)
+        judgements = load_judgements(out_dir, judge)
+        runs.append(
+            ConfigRun(
+                name, harness.load_results(out_dir), judgements, judge if judgements else None
+            )
+        )
+    table = results_table(runs)
+    typer.echo(table)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(table + "\n")
+        console.print(f"Written to {out}")
+
+
+@app.command()
 def cleanup(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Remove without asking.")] = False,
 ) -> None:

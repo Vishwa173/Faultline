@@ -142,7 +142,8 @@ def test_every_trial_is_run_graded_and_recorded(tmp_path):
 
 
 def test_results_resume_instead_of_rerunning(tmp_path):
-    run(tmp_path, limit=1)
+    _, _, _, lines = run(tmp_path, limit=1)
+    assert "0 already done, running 1" in lines[0], "--limit does not count as done"
     results, _, boxes, lines = run(tmp_path)
     assert len(results) == 4 and len(boxes) == 3
     assert "1 already done, running 3" in lines[0]
