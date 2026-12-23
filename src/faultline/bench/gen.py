@@ -39,7 +39,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from faultline.bench.graders.invariants import Invariants
 from faultline.bench.noise import noise_block
+from faultline.executors import ExecutorError
 from faultline.executors.podman import DEFAULT_IMAGE, SandboxSpec, TmpfsVolume
+from faultline.executors.replay import ReplayExecutor, load_recording
 from faultline.schema import FaultCategory
 
 __all__ = [
@@ -118,6 +120,16 @@ class Tmpfs(_Strict):
         return self
 
 
+class Replay(_Strict):
+    """A log-replay scenario: logs recorded on a real machine, served by ReplayExecutor."""
+
+    # The recording's folder, inside the template's folder.
+    recording: str = "recording"
+    # Regular expressions that must match what the agent can see (journal messages, files,
+    # captured command output): the self-test's check that the evidence survived sanitising.
+    must_show: list[str] = Field(min_length=1)
+
+
 class TemplateMeta(_Strict):
     """The contents of ``template.yaml``."""
 
@@ -135,6 +147,15 @@ class TemplateMeta(_Strict):
     ground_truth: GroundTruth
     grading: Grading = Grading()
     tags: list[str] = []
+    replay: Replay | None = None
+
+    @model_validator(mode="after")
+    def _replay_is_graded_on_root_cause_only(self) -> "TemplateMeta":
+        if self.replay and (self.category != "log-replay" or self.grading.verify_fix):
+            raise ValueError("a replay template has category log-replay and verify_fix: false")
+        if self.category == "log-replay" and not self.replay:
+            raise ValueError("a log-replay template needs a replay: section")
+        return self
 
 
 class Instance(_Strict):
@@ -158,6 +179,11 @@ class Instance(_Strict):
     reference_fix: str | None = None
     invariants: Invariants = Invariants()
     tmpfs: list[Tmpfs] = []
+    # For log replay: the recording ("<template>/<folder>", under the scenarios folder), the
+    # SHA-256 of its contents, and the patterns its evidence must show.
+    replay: str | None = None
+    replay_digest: str | None = None
+    must_show: list[str] = []
 
     @property
     def digest(self) -> str:
@@ -166,12 +192,16 @@ class Instance(_Strict):
         A field added after results exist is left out while it has its default value, so adding
         it does not make every earlier result stale.
         """
-        later = {name for name in _ADDED_LATER if getattr(self, name) == []}
+        later = {
+            name
+            for name in _ADDED_LATER
+            if getattr(self, name) == type(self).model_fields[name].default
+        }
         return hashlib.sha256(self.model_dump_json(exclude=later).encode()).hexdigest()
 
 
 # Instance fields added after the first results were recorded (see Instance.digest).
-_ADDED_LATER = ("tmpfs",)
+_ADDED_LATER = ("tmpfs", "replay", "replay_digest", "must_show")
 
 
 def sandbox_spec(inst: Instance) -> SandboxSpec:
@@ -180,6 +210,16 @@ def sandbox_spec(inst: Instance) -> SandboxSpec:
         image=inst.image,
         tmpfs=tuple(TmpfsVolume(t.path, t.size, t.inodes, t.noexec) for t in inst.tmpfs),
     )
+
+
+def replay_executor(inst: Instance, scenarios_dir: Path | None = None) -> ReplayExecutor:
+    """The executor that serves ``inst``'s recording."""
+    if inst.replay is None:
+        raise TemplateError(f"{inst.template_id} is not a log-replay scenario")
+    recording = load_recording((scenarios_dir or _scenarios_dir.get()) / inst.replay)
+    if recording.digest != inst.replay_digest:
+        raise TemplateError(f"{inst.replay} changed since the instance was generated")
+    return ReplayExecutor(recording)
 
 
 def list_templates(scenarios_dir: Path | None = None) -> list[str]:
@@ -203,7 +243,7 @@ def load_template(template_id: str, scenarios_dir: Path | None = None) -> Templa
         raise TemplateError(f"{path}: {e}") from None
     if meta.id != template_id:
         raise TemplateError(f"{path}: id {meta.id!r} does not match its folder {template_id!r}")
-    if not (folder / "inject.sh.j2").is_file():
+    if meta.replay is None and not (folder / "inject.sh.j2").is_file():
         raise TemplateError(f"{folder}: inject.sh.j2 is missing")
     return meta
 
@@ -288,7 +328,22 @@ def render(
         healthcheck=scripts["healthcheck"],
         reference_fix=scripts["reference_fix"],
         tmpfs=[t.model_copy(update={"path": _fill(t.path, params, where)}) for t in meta.tmpfs],
+        **_replay_fields(meta, folder),
     )
+
+
+def _replay_fields(meta: TemplateMeta, folder: Path) -> dict[str, Any]:
+    if meta.replay is None:
+        return {}
+    try:
+        recording = load_recording(folder / meta.replay.recording)
+    except ExecutorError as e:
+        raise TemplateError(str(e)) from None
+    return {
+        "replay": f"{folder.name}/{meta.replay.recording}",
+        "replay_digest": recording.digest,
+        "must_show": meta.replay.must_show,
+    }
 
 
 def _load_invariants(folder: Path, params: dict[str, Any]) -> Invariants:

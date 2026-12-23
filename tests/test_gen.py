@@ -294,7 +294,7 @@ def test_tmpfs_is_rendered_and_left_out_of_the_digest_when_empty(tmp_path):
     assert sandbox_spec(inst).tmpfs[0].options() == "size=2m,nr_inodes=64"
     # An instance without tmpfs hashes as it did before the field existed.
     plain = inst.model_copy(update={"tmpfs": []})
-    old_dump = plain.model_dump_json(exclude={"tmpfs"})
+    old_dump = plain.model_dump_json(exclude={"tmpfs", "replay", "replay_digest", "must_show"})
     assert plain.digest == hashlib.sha256(old_dump.encode()).hexdigest()
     assert inst.digest != plain.digest
 

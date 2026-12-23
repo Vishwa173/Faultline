@@ -16,6 +16,7 @@ template, the base image or the noise library changes::
 """
 
 import argparse
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -24,9 +25,17 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from faultline.bench.gen import Instance, TemplateError, generate, list_templates, sandbox_spec
+from faultline.bench.gen import (
+    Instance,
+    TemplateError,
+    generate,
+    list_templates,
+    replay_executor,
+    sandbox_spec,
+)
 from faultline.bench.graders import invariants
 from faultline.bench.graders.fixcheck import restart_script
+from faultline.bench.recording import lint
 from faultline.executors import ExecResult, Executor, ExecutorError
 from faultline.executors.podman import Sandbox
 
@@ -73,6 +82,8 @@ def selftest(inst: Instance, sandbox: SandboxFactory = _sandbox) -> SelfTestResu
     def result(stage: str, detail: str = "") -> SelfTestResult:
         return SelfTestResult(inst.template_id, inst.seed, stage, detail, time.monotonic() - t0)
 
+    if inst.replay:
+        return result(*_replay_selftest(inst))
     if inst.healthcheck is None or inst.reference_fix is None:
         return result("missing scripts", "healthcheck.sh.j2 and reference_fix.sh.j2 are required")
     try:
@@ -103,6 +114,30 @@ def selftest(inst: Instance, sandbox: SandboxFactory = _sandbox) -> SelfTestResu
     except ExecutorError as e:
         return result("sandbox error", str(e))
     return result("passed")
+
+
+def _replay_selftest(inst: Instance) -> tuple[str, str]:
+    """A recording cannot be broken and fixed; check instead that it is clean and that the
+    evidence the ground truth rests on is visible through the agent's tools."""
+    try:
+        executor = replay_executor(inst)
+    except (TemplateError, ExecutorError) as e:
+        return "recording unusable", str(e)
+    problems = lint(executor.rec.root)
+    if problems:
+        return "recording not sanitised", "; ".join(problems[:5])
+    journal = executor.run(["journalctl", "--no-pager", "-b"], timeout=10)
+    if journal.returncode != 0 or not journal.stdout.strip():
+        return "journal unreadable", journal.stderr.strip()
+    visible = "\n".join(
+        [journal.stdout]
+        + [data.decode("utf-8", errors="replace") for data in executor.rec.files.values()]
+        + [r.stdout + r.stderr for r in executor.rec.commands.values()]
+    )
+    missing = [p for p in inst.must_show if not re.search(p, visible, re.IGNORECASE | re.MULTILINE)]
+    if missing:
+        return "evidence missing", f"no match for {missing}"
+    return "passed", ""
 
 
 def parse_seeds(text: str) -> list[int]:

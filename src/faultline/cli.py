@@ -1,5 +1,6 @@
 """Command-line interface: ``faultline diagnose "symptom"``."""
 
+import subprocess
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -14,7 +15,7 @@ from rich.text import Text
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends.factory import BackendConfigError, Provider, make_backend
 from faultline.backends.openai_compat import OpenAICompatBackend
-from faultline.bench.gen import Instance, TemplateError, generate, sandbox_spec
+from faultline.bench.gen import Instance, TemplateError, generate, replay_executor, sandbox_spec
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.local import LocalExecutor
 from faultline.executors.podman import DEFAULT_IMAGE, PodmanExecutor, Sandbox, SandboxSpec
@@ -183,7 +184,7 @@ def diagnose(
                 f"[red]{scenario} is in the test split; pass --allow-test to run it.[/red]"
             )
             raise typer.Exit(1)
-        image = instance.image
+        image = None if instance.replay else instance.image
         symptom = symptom or instance.user_report
     if not symptom:
         console.print("[red]Describe the problem, or give --scenario.[/red]")
@@ -197,7 +198,9 @@ def diagnose(
         stack.enter_context(tracer)
         executor: Executor = LocalExecutor()
         try:
-            if image:
+            if instance is not None and instance.replay:
+                executor = replay_executor(instance)
+            elif image:
                 spec = sandbox_spec(instance) if instance else SandboxSpec(image=image)
                 sandbox = Sandbox(spec, keep=keep)
                 timing = stack.enter_context(sandbox).timing
@@ -218,7 +221,7 @@ def diagnose(
                 podman = PodmanExecutor(container, user=as_user)
                 podman.check()
                 executor = podman
-        except ExecutorError as e:
+        except (ExecutorError, TemplateError) as e:
             console.print(f"[red]{e}[/red]")
             tracer.close()
             # No run took place, so an empty trace file would only clutter the trace folder.
@@ -482,3 +485,48 @@ def cleanup(
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(1) from None
     console.print(f"Removed {len(names)}.")
+
+
+replay_app = typer.Typer(no_args_is_help=True, help="Log-replay recordings.")
+app.add_typer(replay_app, name="replay")
+
+
+@replay_app.command("record")
+def replay_record(
+    out: Annotated[Path, typer.Argument(help="New folder for the recording.")],
+    boot: Annotated[
+        str, typer.Option(help="Boot to record: 0 is this boot, -1 the previous one.")
+    ] = "0",
+    file: Annotated[
+        list[str] | None, typer.Option(help="A file to include (repeatable), e.g. /etc/fstab.")
+    ] = None,
+    command: Annotated[
+        list[str] | None,
+        typer.Option(help="A command whose output to include (repeatable), e.g. 'lspci -k'."),
+    ] = None,
+    since: Annotated[str | None, typer.Option(help="Only entries after this time.")] = None,
+    until: Annotated[str | None, typer.Option(help="Only entries before this time.")] = None,
+) -> None:
+    """Record a boot's journal on this machine, sanitised, for a log-replay scenario."""
+    import getpass
+    import socket
+
+    from faultline.bench.recording import lint, record
+
+    host, user = socket.gethostname(), getpass.getuser()
+    try:
+        counts = record(out, boot, file or [], command or [], host, user, since, until)
+    except (ValueError, OSError, subprocess.CalledProcessError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    console.print(f"Recorded {counts.pop('entries')} journal entries to {out}.")
+    if counts:
+        console.print("Replaced: " + ", ".join(f"{n} {kind}" for kind, n in counts.items()))
+    problems = lint(out, forbidden=[host, user])
+    for problem in problems:
+        console.print(f"[yellow]check: {problem}[/yellow]")
+    console.print(
+        "Read the recording before you publish it: sanitising is pattern-based "
+        "and cannot know every private detail."
+    )
+    raise typer.Exit(1 if problems else 0)

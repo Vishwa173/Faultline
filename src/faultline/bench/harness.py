@@ -18,6 +18,7 @@ Every result records what is needed to reproduce it: git commit, model, prompt v
 ID, template, seed and instance digest.
 """
 
+import contextlib
 import subprocess
 import time
 from collections.abc import Callable
@@ -33,13 +34,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends import ModelBackend
 from faultline.backends.factory import Provider, make_backend
-from faultline.bench.gen import Instance, TemplateError, generate, list_templates, sandbox_spec
+from faultline.bench.gen import (
+    Instance,
+    TemplateError,
+    generate,
+    list_templates,
+    replay_executor,
+    sandbox_spec,
+)
 from faultline.bench.graders import invariants
 from faultline.bench.graders.fixcheck import FixResult, verify_fix
 from faultline.bench.graders.rules import RuleGrade, grade
 from faultline.bench.selftest import parse_seeds
 from faultline.bench.stats import cluster_bootstrap, group_by
-from faultline.executors import ExecutorError
+from faultline.executors import Executor, ExecutorError
 from faultline.executors.podman import Sandbox
 from faultline.prompts import DEFAULT_PROMPT_ID
 from faultline.tools import default_tools
@@ -196,20 +204,31 @@ def run_trial(
         max_steps=cfg.max_steps, max_context_tokens=cfg.max_context_tokens, prompt_id=cfg.prompt
     )
     model = backend(cfg)
-    with Tracer(trace_path, keep_tool_events) as tracer, sandbox(inst) as box:
-        root = box.executor(user=None)
-        injected = root.run(["bash", "-c", inst.inject], timeout=120)
-        if injected.returncode != 0:
-            detail = (injected.stdout + injected.stderr).strip()[-300:]
-            raise ExecutorError(f"injecting {inst.template_id} seed {inst.seed} failed: {detail}")
+    with Tracer(trace_path, keep_tool_events) as tracer, contextlib.ExitStack() as stack:
+        if inst.replay:
+            # Recorded logs: nothing to inject, and no machine to fix.
+            agent_executor: Executor = replay_executor(inst)
+            root = None
+        else:
+            box = stack.enter_context(sandbox(inst))
+            root = box.executor(user=None)
+            injected = root.run(["bash", "-c", inst.inject], timeout=120)
+            if injected.returncode != 0:
+                detail = (injected.stdout + injected.stderr).strip()[-300:]
+                raise ExecutorError(
+                    f"injecting {inst.template_id} seed {inst.seed} failed: {detail}"
+                )
+            agent_executor = box.executor()
         tracer.emit("scenario", template_id=inst.template_id, seed=inst.seed, trial=trial,
                     split=inst.split, digest=inst.digest)  # fmt: skip
-        before = invariants.snapshot(root, inst.invariants)
+        before = invariants.snapshot(root, inst.invariants) if root else None
         t_agent = time.monotonic()
-        run = run_agent(inst.user_report, model, default_tools(), box.executor(), agent_cfg, tracer)
+        run = run_agent(inst.user_report, model, default_tools(), agent_executor, agent_cfg, tracer)
         agent_s = time.monotonic() - t_agent
         rules = grade(inst, run.diagnosis, run.evidence_grounded, tool_events)
-        fix = verify_fix(root, inst, run.diagnosis, before) if inst.grading.verify_fix else None
+        fix = None
+        if inst.grading.verify_fix and root is not None and before is not None:
+            fix = verify_fix(root, inst, run.diagnosis, before)
         tracer.emit("grade", rules=rules.model_dump(), fix=fix.model_dump() if fix else None)
 
     result = TrialResult(
@@ -226,7 +245,7 @@ def run_trial(
         prompt=cfg.prompt,
         think=cfg.think,
         git_commit=git_commit(),
-        image_id=image_id(inst.image),
+        image_id="replay" if inst.replay else image_id(inst.image),
         stop_reason=run.stop_reason,
         steps=run.steps,
         tool_calls=run.tool_calls,
