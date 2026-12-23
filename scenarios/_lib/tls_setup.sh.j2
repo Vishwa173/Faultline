@@ -1,0 +1,17 @@
+# An internal CA, and a server key and certificate for {{ tls_name }} signed by it.
+install -d -m 0755 {{ ca_dir | sh }}
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+    -subj "/O={{ org }}/CN={{ org }} Internal CA" -keyout {{ ca_dir | sh }}/ca.key \
+    -out {{ ca_dir | sh }}/ca.crt 2>/dev/null
+chmod 0600 {{ ca_dir | sh }}/ca.key
+issue_cert() {  # issue_cert KEY CERT NOT_BEFORE NOT_AFTER
+    openssl req -new -key "$1" -subj "/CN={{ tls_name }}" -out /tmp/server.csr
+    openssl x509 -req -in /tmp/server.csr -CA {{ ca_dir | sh }}/ca.crt \
+        -CAkey {{ ca_dir | sh }}/ca.key -set_serial "0x$(openssl rand -hex 8)" \
+        -not_before "$3" -not_after "$4" \
+        -extfile <(printf 'subjectAltName=DNS:{{ tls_name }}\nextendedKeyUsage=serverAuth\n') \
+        -out "$2" 2>/dev/null
+    rm -f /tmp/server.csr
+}
+new_key() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1"; chmod 0600 "$1"; }
+stamp() { date -u -d "$1" +%Y%m%d%H%M%SZ; }

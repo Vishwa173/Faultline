@@ -1,0 +1,5 @@
+set -euo pipefail
+# Stands in for "dnf reinstall gdbm-libs", which needs a network the sandbox does not have.
+cp -a /root/.selftest/libgdbm.so.6* /usr/lib64/
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

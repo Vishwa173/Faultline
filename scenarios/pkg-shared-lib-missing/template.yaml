@@ -1,0 +1,25 @@
+id: pkg-shared-lib-missing
+title: "shared library missing after a partial removal"
+category: packages
+difficulty: medium
+split: train
+user_reports:
+  - "{service} won't start since someone cleaned up 'unused' libraries on this box to save space."
+  - "{service} fails at startup with an import error. We didn't touch its code."
+  - "{service} is down after last night's disk cleanup."
+ground_truth:
+  root_cause: >
+    /usr/lib64/libgdbm.so.6 (from the gdbm-libs package) was deleted by hand, so Python's
+    dbm.gnu module cannot load it and {service} fails at start with "libgdbm.so.6: cannot open
+    shared object file"; rpm -V gdbm-libs shows the files missing.
+  key_facts:
+    - ["libgdbm", "gdbm-libs", "gdbm"]
+    - ["missing", "removed", "deleted", "cannot open shared object", "not found", "absent", "no such file"]
+  distractors:
+    - "permission denied"
+grading:
+  # The real fix reinstalls gdbm-libs, which needs a package mirror; the sandbox has no network.
+  verify_fix: false
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [packages, shared-library, rpm]

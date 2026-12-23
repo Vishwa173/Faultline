@@ -1,0 +1,25 @@
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+# A monitoring probe that calls the service the way its clients do.
+cat > /etc/systemd/system/{{ probe }}.service <<'UNIT'
+[Unit]
+Description=Synthetic HTTPS check of {{ tls_name }}
+After={{ service }}.service
+
+[Service]
+ExecStart=/bin/bash -c 'sleep 2; while true; do curl -sS -o /dev/null --max-time 3 --cacert {{ ca_dir }}/ca.crt --resolve {{ tls_name }}:{{ port }}:127.0.0.1 https://{{ tls_name }}:{{ port }}/ && echo "check ok"; sleep 10; done'
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT

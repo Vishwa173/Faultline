@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The service's certificate was issued a year ago and nobody renewed it: it expired
+# {{ expired_days_ago }} days ago. The service runs; every client rejects the handshake.
+set -euo pipefail
+{% include "_lib/tls_setup.sh.j2" %}
+install -d -m 0755 {{ app_dir | sh }}
+new_key {{ key_path | sh }}
+issue_cert {{ key_path | sh }} {{ cert_path | sh }} "$(stamp '-{{ 365 + expired_days_ago }} days')" "$(stamp '-{{ expired_days_ago }} days')"
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+{% include "_lib/tls_service.sh.j2" %}
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service {{ probe | sh }}.service
+{{ noise_commands }}

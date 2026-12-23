@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The certificate was renewed with a new key pair. The new certificate went into place, but the
+# new key was left beside the old one, so the service's certificate and key no longer match.
+set -euo pipefail
+{% include "_lib/tls_setup.sh.j2" %}
+install -d -m 0755 {{ app_dir | sh }}
+new_key {{ key_path | sh }}
+issue_cert {{ key_path | sh }} {{ cert_path | sh }} "$(stamp '-300 days')" "$(stamp '+65 days')"
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+{% include "_lib/tls_service.sh.j2" %}
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service {{ probe | sh }}.service
+# The renewal.
+new_key {{ new_key | sh }}
+issue_cert {{ new_key | sh }} {{ cert_path | sh }} "$(stamp '-1 days')" "$(stamp '+364 days')"
+systemctl restart {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

@@ -1,0 +1,3 @@
+{% include "_lib/health.sh" %}
+[ -s {{ data_dir | sh }}/records.csv ] || fail "{{ data_dir }}/records.csv is gone"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

@@ -1,0 +1,24 @@
+id: tls-key-mismatch
+title: "certificate and private key don't match after a renewal"
+category: tls
+difficulty: hard
+split: test
+user_reports:
+  - "We renewed the {service} certificate today and now {service} won't start."
+  - "{service} is down right after the cert renewal. The new cert is valid, I checked the dates."
+  - "{service} crashes on start since this morning's certificate rotation."
+ground_truth:
+  root_cause: >
+    {cert_path} is the renewed certificate, but {key_path} is still the old private key (the
+    new one is {new_key}), so the certificate and key do not match and {service} fails at start
+    with "KEY_VALUES_MISMATCH".
+  key_facts:
+    - ["mismatch", "do not match", "don't match", "does not match", "doesn't match", "not match", "wrong key", "old key"]
+    - ["{key_path}", "{new_key}", "private key"]
+  distractors:
+    - "expired"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [tls, certificate, key]

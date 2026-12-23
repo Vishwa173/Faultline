@@ -1,0 +1,24 @@
+id: res-nofile-limit
+title: "'Too many open files': LimitNOFILE= set too low"
+category: resources
+difficulty: medium
+split: test
+also_accepted_categories: [systemd]
+user_reports:
+  - "{service} won't start since the security baseline was rolled out."
+  - "{service} crashes right at startup after this week's hardening changes."
+  - "{service} is down. It ran for months, then the security team applied their settings."
+ground_truth:
+  root_cause: >
+    The drop-in {dropin_path} sets LimitNOFILE={limit}, but {service} keeps all {shards}
+    shard files open, so it fails at start with "Too many open files" (EMFILE).
+  key_facts:
+    - ["LimitNOFILE", "nofile", "open file limit", "open files limit", "file descriptor limit", "fd limit", "limit on open files"]
+  distractors:
+    - "memory"
+    - "permission denied"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [resources, limits, drop-in]

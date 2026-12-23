@@ -81,3 +81,23 @@ def site_dns(rng: random.Random) -> dict[str, str | int]:
         # A loopback address where nothing answers: a dead nameserver, a stale host entry.
         "other_ip": other_ip,
     }
+
+
+ORGS = ("Acme", "Northwind", "Globex", "Initech")
+PROBES = ("uptime-probe", "synthetic-check", "health-poller")
+
+
+def tls_service(rng: random.Random) -> dict[str, str | int]:
+    """A web service that serves HTTPS with a certificate from an internal CA."""
+    params = web_service(rng)
+    service = params["service"]
+    org = rng.choice(ORGS)
+    return params | {
+        "tls": 1,
+        "org": org,
+        "tls_name": f"{service}.{org.lower()}.internal",
+        "ca_dir": f"/etc/pki/{org.lower()}-ca",
+        "cert_path": f"/etc/pki/tls/certs/{service}.crt",
+        "key_path": f"/etc/pki/tls/private/{service}.key",
+        "probe": rng.choice(PROBES),
+    }

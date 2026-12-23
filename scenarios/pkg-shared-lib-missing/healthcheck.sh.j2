@@ -1,0 +1,3 @@
+{% include "_lib/health.sh" %}
+rpm -V --nomtime gdbm-libs >/dev/null || fail "gdbm-libs is not intact: $(rpm -V gdbm-libs | head -2)"
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}

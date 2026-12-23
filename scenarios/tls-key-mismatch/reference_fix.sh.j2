@@ -1,0 +1,4 @@
+set -euo pipefail
+cp {{ new_key | sh }} {{ key_path | sh }}
+systemctl reset-failed {{ service | sh }}.service
+systemctl restart {{ service | sh }}.service

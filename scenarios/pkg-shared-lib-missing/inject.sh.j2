@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A "cleanup of unused libraries" deletes libgdbm by hand, behind the package manager's back.
+# Python's dbm.gnu module links to it, so the service can no longer start.
+set -euo pipefail
+install -d -m 0755 {{ app_dir | sh }} {{ data_dir | sh }}
+cat > {{ app_dir | sh }}/app.py <<'APP'
+{% include "_lib/service.py.j2" %}
+APP
+cat > /etc/systemd/system/{{ service }}.service <<'UNIT'
+[Unit]
+Description={{ description }}
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py {{ port }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {{ service | sh }}.service
+systemctl stop {{ service | sh }}.service
+# Kept where the agent cannot read, so that the self-test's reference fix can restore it.
+install -d -m 0700 /root/.selftest
+cp -a /usr/lib64/libgdbm.so.6* /root/.selftest/
+rm -f /usr/lib64/libgdbm.so.6*
+systemctl start {{ service | sh }}.service 2>/dev/null || true  # expected to fail
+{{ noise_commands }}

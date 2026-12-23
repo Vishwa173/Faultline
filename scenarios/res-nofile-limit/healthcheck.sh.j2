@@ -1,0 +1,5 @@
+{% include "_lib/health.sh" %}
+healthy_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }}
+# The rest of the security baseline must stay.
+[ "$(systemctl show -p NoNewPrivileges --value {{ service | sh }}.service)" = yes ] \
+    || fail "NoNewPrivileges= was removed"

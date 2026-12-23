@@ -1,0 +1,3 @@
+{% include "_lib/health.sh" %}
+{% include "_lib/health_more.sh" %}
+healthy_tls_service {{ service | sh }}.service {{ port }} {{ (service ~ " ok") | sh }} {{ (ca_dir ~ "/ca.crt") | sh }} {{ tls_name | sh }}

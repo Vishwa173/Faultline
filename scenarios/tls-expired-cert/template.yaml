@@ -1,0 +1,24 @@
+id: tls-expired-cert
+title: "expired server certificate: clients fail the TLS handshake"
+category: tls
+difficulty: medium
+split: train
+user_reports:
+  - "All clients of {service} started failing with SSL errors today. The service itself is running."
+  - "HTTPS calls to {tls_name} fail since this morning, but {service} looks healthy in systemctl."
+  - "Our monitoring says {service} is down, yet the process is up. Nothing was deployed."
+ground_truth:
+  root_cause: >
+    The server certificate {cert_path} expired {expired_days_ago} days ago (its notAfter is in
+    the past), so clients reject the TLS handshake with "certificate has expired".
+  key_facts:
+    - ["expired", "expiry", "expiration", "notafter", "not after", "no longer valid"]
+    - ["{cert_path}", "{service}.crt", "certificate"]
+  distractors:
+    - "firewall"
+    - "mismatch"
+grading:
+  verify_fix: true
+  max_steps: 15
+  restart_unit: "{service}.service"
+tags: [tls, certificate]
