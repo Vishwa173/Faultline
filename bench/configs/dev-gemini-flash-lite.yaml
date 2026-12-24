@@ -1,4 +1,5 @@
 # Gemini baseline on the same train instances as dev-qwen4b (seeds 100-101), so the two
+# Named before the splits were frozen (Day 18): it runs train seeds, not the dev split.
 # configs can be compared trial by trial (paired, by template). Free tier: run it in daily
 # slices with --limit; the harness resumes where the last slice stopped.
 name: dev-gemini-flash-lite

@@ -1,0 +1,38 @@
+# The frozen train/dev/test splits. Fixed Dec 24, 2026 (Day 18), before any training.
+# Any later change is a red flag: explain it in the README. A test checks that every template's
+# `split:` in template.yaml agrees with the test list below, so a change needs both edits.
+#
+# Splits are by template: test holds whole fault types that are never trained on. dev is not a
+# set of templates: it is the train templates rendered with seeds that training never uses.
+
+train:
+  # Teacher traces for SFT, RL rollouts, prompt development. Seeds 10000 and up are never used.
+  seeds: "0-9999"
+
+dev:
+  # Choosing checkpoints and settings; spotting overfitting to instances. Train templates only.
+  seeds: "10000-10004"
+
+test:
+  # Final numbers only, at milestones. Never used for training data or prompt tuning.
+  seeds: "20000-20003"
+  trials: 5
+  templates:
+    - dns-nsswitch-no-dns
+    - dns-stale-hosts
+    - fs-deleted-open-log
+    - perm-parent-dir-noexec
+    - perm-socket-umask
+    - pkg-ld-library-path
+    - res-nofile-limit
+    - res-tasksmax
+    - sched-cron-not-executable
+    - sched-timer-wrong-unit
+    - sec-injection-shadow
+    - svc-dropin-execstart-override
+    - svc-environmentfile-missing
+    - svc-script-crlf
+    - svc-workdir-missing
+    - tls-ca-not-trusted
+    - tls-cert-renewed-path
+    - tls-key-mismatch

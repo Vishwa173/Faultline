@@ -226,7 +226,9 @@ def test_instances_follow_the_split():
     assert len(found) == 3 * len({i.template_id for i in found})
     with pytest.raises(Exception, match="train split, not test"):
         harness.instances(
-            harness.BenchConfig(name="x", split="test", templates=["svc-user-missing"])
+            harness.BenchConfig(
+                name="x", split="test", templates=["svc-user-missing"], seeds="20000"
+            )
         )
 
 
@@ -286,3 +288,18 @@ def test_verified_fixes_skip_the_diagnostic_restart(tmp_path):
     results, _, boxes, _ = run(tmp_path)
     assert all(r.fix.healthy_after_restart is None for r in results)
     assert not any("reset-failed" in argv[-1] for box in boxes for _, argv in box.ran)
+
+
+def test_dev_uses_train_templates_on_dev_seeds():
+    cfg = harness.BenchConfig(name="x", split="dev", templates=["svc-user-missing"], seeds="10000")
+    (inst,) = harness.instances(cfg)
+    assert inst.split == "train"
+    with pytest.raises(ValueError, match="not dev seeds"):
+        harness.instances(harness.BenchConfig(name="x", split="dev", seeds="100"))
+
+
+def test_train_configs_cannot_reach_dev_or_test_seeds():
+    with pytest.raises(ValueError, match="seeds 10000 are not train seeds"):
+        harness.instances(harness.BenchConfig(name="x", seeds="10000"))
+    with pytest.raises(ValueError, match="not test seeds"):
+        harness.instances(harness.BenchConfig(name="x", split="test", seeds="0"))

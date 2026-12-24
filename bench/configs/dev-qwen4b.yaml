@@ -1,4 +1,5 @@
 # Development runs of the local 4B model on the train templates.
+# Named before the splits were frozen (Day 18): it runs train seeds, not the dev split.
 # Prompt and tool changes are judged on train/dev results like these, never on test.
 name: dev-qwen4b
 provider: ollama

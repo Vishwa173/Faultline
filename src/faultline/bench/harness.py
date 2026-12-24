@@ -46,6 +46,8 @@ from faultline.bench.graders import invariants
 from faultline.bench.graders.fixcheck import FixResult, verify_fix
 from faultline.bench.graders.rules import RuleGrade, grade
 from faultline.bench.selftest import parse_seeds
+from faultline.bench.splits import ConfigSplit
+from faultline.bench.splits import load as load_splits
 from faultline.bench.stats import cluster_bootstrap, group_by
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.podman import Sandbox
@@ -70,7 +72,8 @@ class BenchConfig(BaseModel):
     prompt: str = DEFAULT_PROMPT_ID
     max_steps: int = Field(default=15, ge=1)
     max_context_tokens: int = Field(default=12_000, ge=1000)
-    split: Literal["train", "test"] = "train"
+    # dev runs the train templates on the frozen dev seeds; see bench/splits.yaml.
+    split: ConfigSplit = "train"
     templates: list[str] = []  # empty: every template of the split
     seeds: str = "0"
     trials: int = Field(default=1, ge=1)
@@ -161,13 +164,16 @@ def image_id(image: str) -> str:
 
 def instances(cfg: BenchConfig) -> list[Instance]:
     """The config's (template, seed) instances, in a stable order."""
+    splits = load_splits()
+    template_split = splits.template_split(cfg.split)
     chosen = cfg.templates or list_templates()
     seeds = parse_seeds(cfg.seeds)
+    splits.check_seeds(cfg.split, seeds)
     found = []
     for tid in chosen:
         for seed in seeds:
             inst = generate(tid, seed)
-            if inst.split != cfg.split:
+            if inst.split != template_split:
                 if cfg.templates:
                     raise TemplateError(f"{tid} is in the {inst.split} split, not {cfg.split}")
                 break
@@ -220,7 +226,7 @@ def run_trial(
                 )
             agent_executor = box.executor()
         tracer.emit("scenario", template_id=inst.template_id, seed=inst.seed, trial=trial,
-                    split=inst.split, digest=inst.digest)  # fmt: skip
+                    split=cfg.split, digest=inst.digest)  # fmt: skip
         before = invariants.snapshot(root, inst.invariants) if root else None
         t_agent = time.monotonic()
         run = run_agent(inst.user_report, model, default_tools(), agent_executor, agent_cfg, tracer)
@@ -236,7 +242,7 @@ def run_trial(
         template_id=inst.template_id,
         seed=inst.seed,
         trial=trial,
-        split=inst.split,
+        split=cfg.split,
         category=inst.category,
         difficulty=inst.difficulty,
         instance_digest=inst.digest,
