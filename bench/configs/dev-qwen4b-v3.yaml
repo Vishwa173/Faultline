@@ -1,0 +1,13 @@
+# Prompt v3 on the same train instances as dev-qwen4b (prompt v2), for a paired comparison
+# before the prompt is frozen for training. Train seeds: prompt development happens on train.
+name: dev-qwen4b-v3
+provider: ollama
+model: qwen3.5:4b
+think: false
+prompt: system_v3
+max_steps: 15
+max_context_tokens: 12000
+split: train
+seeds: "100-101"
+trials: 1
+parallel: 2

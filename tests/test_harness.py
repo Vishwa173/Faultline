@@ -132,7 +132,7 @@ def test_every_trial_is_run_graded_and_recorded(tmp_path):
     assert errors == [] and len(results) == len(INSTANCES) == 4
     for r in results:
         assert r.rules.passed and r.fix.verified
-        assert (r.provider, r.model, r.prompt, r.config) == ("ollama", "fake-model", "system_v2",
+        assert (r.provider, r.model, r.prompt, r.config) == ("ollama", "fake-model", "system_v3",
                                                              "unit")  # fmt: skip
         assert (tmp_path / r.template_id / r.trace).exists()
         assert r.instance_digest == generate(r.template_id, r.seed).digest
