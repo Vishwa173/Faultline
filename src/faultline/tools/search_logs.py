@@ -8,7 +8,7 @@ filters journalctl already has. It builds the argv itself, passing every value i
 import shlex
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from faultline.executors import Executor
 from faultline.safety.limits import DEFAULT_TIMEOUT_S
@@ -70,6 +70,39 @@ def build_argv(args: SearchLogsArgs) -> list[str]:
     if args.priority:
         argv.append(f"--priority={args.priority}")
     return argv
+
+
+_FIXED = ["journalctl", "--no-pager", "--quiet", "--output=short-iso"]
+_OPTIONS = {
+    "--lines": "max_lines",
+    "--grep": "pattern",
+    "--unit": "unit",
+    "--since": "since",
+    "--priority": "priority",
+}
+
+
+def args_from_argv(argv: list[str]) -> SearchLogsArgs | None:
+    """The arguments that build exactly ``argv``, or None if ``build_argv`` cannot produce it.
+
+    The environment server uses it to recheck commands it receives: a search pattern may hold
+    characters (such as "|") that the command allowlist refuses in a command line, but that are
+    safe as the value of a single ``--grep=`` token.
+    """
+    if argv[: len(_FIXED)] != _FIXED:
+        return None
+    fields: dict[str, str] = {}
+    for token in argv[len(_FIXED) :]:
+        option, sep, value = token.partition("=")
+        name = _OPTIONS.get(option)
+        if not sep or name is None or name in fields:
+            return None
+        fields[name] = value
+    try:
+        args = SearchLogsArgs.model_validate(fields)
+    except ValidationError:
+        return None
+    return args if build_argv(args) == argv else None
 
 
 class SearchLogs(Tool[SearchLogsArgs]):

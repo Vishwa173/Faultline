@@ -58,6 +58,17 @@ class Tracer:
         if self.listener is not None:
             self.listener(record)
 
+    def record(self, event: Event) -> None:
+        """Write an event recorded elsewhere, e.g. by a remote agent, under this trace's run ID.
+
+        Its own fields, ``t`` included, are kept; only ``run_id`` is set to this trace's."""
+        record = {**event, "run_id": self.run_id}
+        if self._file is not None:
+            self._file.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            self._file.flush()
+        if self.listener is not None:
+            self.listener(record)
+
     def close(self) -> None:
         if self._file is not None:
             self._file.close()

@@ -1,0 +1,13 @@
+# The teacher (Qwen3.5-35B-A3B, Apache-2.0, 4-bit) on the dev split, same loop and settings as
+# the base student. Its training traces come from train seeds only; this is its baseline row.
+name: dev-teacher-qwen35b
+provider: ollama
+model: qwen3.5:35b-a3b
+think: false
+prompt: system_v2
+max_steps: 15
+max_context_tokens: 12000
+split: dev
+seeds: "10000-10004"
+trials: 1
+parallel: 4

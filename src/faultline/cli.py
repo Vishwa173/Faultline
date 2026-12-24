@@ -530,3 +530,90 @@ def replay_record(
         "and cannot know every private detail."
     )
     raise typer.Exit(1 if problems else 0)
+
+
+gym_app = typer.Typer(no_args_is_help=True, help="Faultline-Gym: episodes over HTTP.")
+app.add_typer(gym_app, name="gym")
+
+GYM_TOKEN_ENV = "FAULTLINE_GYM_TOKEN"
+
+
+@gym_app.command("serve")
+def gym_serve(
+    port: Annotated[int, typer.Option(help="Port on 127.0.0.1 (expose it with a tunnel).")] = 8800,
+    max_episodes: Annotated[int, typer.Option(min=1, help="Sandboxes at once.")] = 6,
+    allow_test: Annotated[
+        bool, typer.Option(help="Serve test-split configs (final evaluations only).")
+    ] = False,
+) -> None:
+    """Serve scenario episodes to a remote agent. The token is read from FAULTLINE_GYM_TOKEN."""
+    import os
+
+    from faultline.gym.server import GymServer, serve
+
+    token = os.environ.get(GYM_TOKEN_ENV, "")
+    if len(token) < 32:
+        console.print(
+            f"[red]Set {GYM_TOKEN_ENV} to a random token of 32+ characters, e.g. "
+            "$(python -c 'import secrets; print(secrets.token_hex(32))').[/red]"
+        )
+        raise typer.Exit(1)
+    gym = GymServer(
+        allow_test=allow_test,
+        max_episodes=max_episodes,
+        log=lambda line: console.print(Text(f"{time.strftime('%H:%M:%S')} {line}", "dim")),
+    )
+    console.print(
+        f"Serving episodes on 127.0.0.1:{port} at commit {gym.commit}"
+        + (" (test split allowed)" if allow_test else "")
+        + ". Ctrl+C stops and removes every sandbox."
+    )
+    try:
+        serve(gym, token, port=port)
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+
+
+@gym_app.command("run")
+def gym_run(
+    config: Annotated[Path, typer.Argument(help="Benchmark config, e.g. bench/configs/x.yaml.")],
+    server: Annotated[str, typer.Option(help="The environment server's URL.")],
+    traces: Annotated[
+        Path | None, typer.Option(help="Where to keep local copies of the traces.")
+    ] = None,
+    limit: Annotated[int | None, typer.Option(min=1, help="Run at most this many trials.")] = None,
+) -> None:
+    """Run a config's trials with a local model, against a remote environment server.
+
+    Token from FAULTLINE_GYM_TOKEN. Results are written by the server, on its machine."""
+    import os
+
+    from faultline.bench import harness
+    from faultline.gym.client import GymClient, GymError, run_remote
+
+    token = os.environ.get(GYM_TOKEN_ENV, "")
+    if not token:
+        console.print(f"[red]Set {GYM_TOKEN_ENV}.[/red]")
+        raise typer.Exit(1)
+    try:
+        cfg = harness.load_config(config)
+        client = GymClient(server, token)
+        console.print(f"Server: {client.health()}")
+        results, errors = run_remote(
+            cfg,
+            client,
+            traces or Path("traces") / "remote" / cfg.name,
+            progress=lambda line: console.print(Text(line, "dim")),
+            limit=limit,
+        )
+    except (ValueError, GymError, BackendConfigError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from None
+    typer.echo(harness.summary(results))
+    typer.echo(harness.headline(results))
+    if errors:
+        console.print(
+            f"[yellow]{len(errors)} trials hit infrastructure errors and were not recorded; "
+            "run the same command again to retry them.[/yellow]"
+        )
+        raise typer.Exit(1)

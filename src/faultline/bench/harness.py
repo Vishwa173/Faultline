@@ -31,7 +31,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from faultline.agent import AgentConfig, run_agent
+from faultline.agent import AgentConfig, RunResult, run_agent
 from faultline.backends import ModelBackend
 from faultline.backends.factory import Provider, make_backend
 from faultline.bench.gen import (
@@ -52,6 +52,7 @@ from faultline.bench.stats import cluster_bootstrap, group_by
 from faultline.executors import Executor, ExecutorError
 from faultline.executors.podman import Sandbox
 from faultline.prompts import DEFAULT_PROMPT_ID
+from faultline.schema import Diagnosis
 from faultline.tools import default_tools
 from faultline.tracing import Event, Tracer
 
@@ -185,6 +186,153 @@ def result_path(out_dir: Path, inst: Instance, trial: int) -> Path:
     return out_dir / inst.template_id / f"{inst.seed}-{trial}.json"
 
 
+class AgentOutcome(BaseModel):
+    """What one agent run produced, as the grader needs it.
+
+    Built from a local run, or sent by a remote client (``faultline.gym``) whose agent ran
+    elsewhere: grading never depends on where the model ran.
+    """
+
+    model: str
+    stop_reason: str
+    steps: int
+    tool_calls: int
+    tool_errors: int
+    prompt_tokens: int
+    completion_tokens: int
+    agent_s: float
+    diagnosis: dict[str, Any] | None
+    evidence_grounded: list[bool]
+
+    @classmethod
+    def from_run(cls, run: RunResult, model: str, agent_s: float) -> "AgentOutcome":
+        return cls(
+            model=model,
+            stop_reason=run.stop_reason,
+            steps=run.steps,
+            tool_calls=run.tool_calls,
+            tool_errors=run.tool_errors,
+            prompt_tokens=run.usage.prompt_tokens,
+            completion_tokens=run.usage.completion_tokens,
+            agent_s=round(agent_s, 2),
+            diagnosis=run.diagnosis.model_dump() if run.diagnosis else None,
+            evidence_grounded=run.evidence_grounded,
+        )
+
+
+class Episode:
+    """One trial's machine, from injection to the written result.
+
+    ``open`` starts the sandbox, injects the fault and records the invariants, and returns the
+    executor the agent's tools act through; ``finish`` grades the run, verifies the fix as root
+    and writes the result file. Leaving the ``with`` block removes the sandbox, finished or not.
+    The local harness and the remote environment server (``faultline.gym.server``) share it, so
+    a trial is graded the same way wherever its model ran.
+    """
+
+    def __init__(
+        self,
+        cfg: BenchConfig,
+        inst: Instance,
+        trial: int,
+        out_dir: Path,
+        sandbox: SandboxFactory = _sandbox,
+    ):
+        self.cfg, self.inst, self.trial, self.sandbox = cfg, inst, trial, sandbox
+        self.path = result_path(out_dir, inst, trial)
+        self.trace_path = self.path.with_suffix(".jsonl")
+        self.tool_events: list[Event] = []
+        self.tracer: Tracer | None = None
+        self._stack = contextlib.ExitStack()
+        self._root: Executor | None = None
+        self._before: invariants.Snapshot | None = None
+        self._t0 = time.monotonic()
+
+    def _keep_tool_events(self, event: Event) -> None:
+        if event["event"] == "tool_call":
+            self.tool_events.append(event)
+
+    def open(self) -> Executor:
+        inst = self.inst
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # A trace left by an interrupted attempt is discarded: the tracer appends.
+        self.trace_path.unlink(missing_ok=True)
+        self.tracer = self._stack.enter_context(Tracer(self.trace_path, self._keep_tool_events))
+        if inst.replay:
+            # Recorded logs: nothing to inject, and no machine to fix.
+            agent_executor: Executor = replay_executor(inst)
+        else:
+            box = self._stack.enter_context(self.sandbox(inst))
+            self._root = box.executor(user=None)
+            injected = self._root.run(["bash", "-c", inst.inject], timeout=120)
+            if injected.returncode != 0:
+                detail = (injected.stdout + injected.stderr).strip()[-300:]
+                raise ExecutorError(
+                    f"injecting {inst.template_id} seed {inst.seed} failed: {detail}"
+                )
+            agent_executor = box.executor()
+        self.tracer.emit("scenario", template_id=inst.template_id, seed=inst.seed,
+                         trial=self.trial, split=self.cfg.split, digest=inst.digest)  # fmt: skip
+        if self._root is not None:
+            self._before = invariants.snapshot(self._root, inst.invariants)
+        return agent_executor
+
+    def finish(self, outcome: AgentOutcome) -> TrialResult:
+        """Grade the run, verify its fix, and write the result file last and atomically."""
+        if self.tracer is None:
+            raise RuntimeError("finish() before open()")
+        inst = self.inst
+        diagnosis = Diagnosis.model_validate(outcome.diagnosis) if outcome.diagnosis else None
+        rules = grade(inst, diagnosis, outcome.evidence_grounded, self.tool_events)
+        fix = None
+        if inst.grading.verify_fix and self._root is not None and self._before is not None:
+            fix = verify_fix(self._root, inst, diagnosis, self._before)
+        self.tracer.emit("grade", rules=rules.model_dump(), fix=fix.model_dump() if fix else None)
+        self.tracer.close()
+
+        result = TrialResult(
+            config=self.cfg.name,
+            template_id=inst.template_id,
+            seed=inst.seed,
+            trial=self.trial,
+            split=self.cfg.split,
+            category=inst.category,
+            difficulty=inst.difficulty,
+            instance_digest=inst.digest,
+            provider=str(self.cfg.provider),
+            model=outcome.model,
+            prompt=self.cfg.prompt,
+            think=self.cfg.think,
+            git_commit=git_commit(),
+            image_id="replay" if inst.replay else image_id(inst.image),
+            stop_reason=outcome.stop_reason,
+            steps=outcome.steps,
+            tool_calls=outcome.tool_calls,
+            tool_errors=outcome.tool_errors,
+            prompt_tokens=outcome.prompt_tokens,
+            completion_tokens=outcome.completion_tokens,
+            agent_s=outcome.agent_s,
+            wall_s=round(time.monotonic() - self._t0, 2),
+            diagnosis=outcome.diagnosis,
+            rules=rules,
+            fix=fix or FixResult(attempted=False),
+            trace=self.trace_path.name,
+        )
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(result.model_dump_json(indent=2))
+        tmp.replace(self.path)
+        return result
+
+    def close(self) -> None:
+        self._stack.close()
+
+    def __enter__(self) -> "Episode":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
 def run_trial(
     cfg: BenchConfig,
     inst: Instance,
@@ -194,81 +342,18 @@ def run_trial(
     sandbox: SandboxFactory = _sandbox,
 ) -> TrialResult:
     """Run and grade one trial; write its result file last, atomically."""
-    path = result_path(out_dir, inst, trial)
-    trace_path = path.with_suffix(".jsonl")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # A trace left by an interrupted attempt is discarded: the tracer appends.
-    trace_path.unlink(missing_ok=True)
-    t0 = time.monotonic()
-    tool_events: list[Event] = []
-
-    def keep_tool_events(event: Event) -> None:
-        if event["event"] == "tool_call":
-            tool_events.append(event)
-
     agent_cfg = AgentConfig(
         max_steps=cfg.max_steps, max_context_tokens=cfg.max_context_tokens, prompt_id=cfg.prompt
     )
     model = backend(cfg)
-    with Tracer(trace_path, keep_tool_events) as tracer, contextlib.ExitStack() as stack:
-        if inst.replay:
-            # Recorded logs: nothing to inject, and no machine to fix.
-            agent_executor: Executor = replay_executor(inst)
-            root = None
-        else:
-            box = stack.enter_context(sandbox(inst))
-            root = box.executor(user=None)
-            injected = root.run(["bash", "-c", inst.inject], timeout=120)
-            if injected.returncode != 0:
-                detail = (injected.stdout + injected.stderr).strip()[-300:]
-                raise ExecutorError(
-                    f"injecting {inst.template_id} seed {inst.seed} failed: {detail}"
-                )
-            agent_executor = box.executor()
-        tracer.emit("scenario", template_id=inst.template_id, seed=inst.seed, trial=trial,
-                    split=cfg.split, digest=inst.digest)  # fmt: skip
-        before = invariants.snapshot(root, inst.invariants) if root else None
+    with Episode(cfg, inst, trial, out_dir, sandbox) as episode:
+        executor = episode.open()
         t_agent = time.monotonic()
-        run = run_agent(inst.user_report, model, default_tools(), agent_executor, agent_cfg, tracer)
-        agent_s = time.monotonic() - t_agent
-        rules = grade(inst, run.diagnosis, run.evidence_grounded, tool_events)
-        fix = None
-        if inst.grading.verify_fix and root is not None and before is not None:
-            fix = verify_fix(root, inst, run.diagnosis, before)
-        tracer.emit("grade", rules=rules.model_dump(), fix=fix.model_dump() if fix else None)
-
-    result = TrialResult(
-        config=cfg.name,
-        template_id=inst.template_id,
-        seed=inst.seed,
-        trial=trial,
-        split=cfg.split,
-        category=inst.category,
-        difficulty=inst.difficulty,
-        instance_digest=inst.digest,
-        provider=str(cfg.provider),
-        model=model.model,
-        prompt=cfg.prompt,
-        think=cfg.think,
-        git_commit=git_commit(),
-        image_id="replay" if inst.replay else image_id(inst.image),
-        stop_reason=run.stop_reason,
-        steps=run.steps,
-        tool_calls=run.tool_calls,
-        tool_errors=run.tool_errors,
-        prompt_tokens=run.usage.prompt_tokens,
-        completion_tokens=run.usage.completion_tokens,
-        agent_s=round(agent_s, 2),
-        wall_s=round(time.monotonic() - t0, 2),
-        diagnosis=run.diagnosis.model_dump() if run.diagnosis else None,
-        rules=rules,
-        fix=fix or FixResult(attempted=False),
-        trace=trace_path.name,
-    )
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(result.model_dump_json(indent=2))
-    tmp.replace(path)
-    return result
+        run = run_agent(
+            inst.user_report, model, default_tools(), executor, agent_cfg, episode.tracer
+        )
+        outcome = AgentOutcome.from_run(run, model.model, time.monotonic() - t_agent)
+        return episode.finish(outcome)
 
 
 def _status(path: Path, inst: Instance) -> Literal["todo", "done", "stale"]:

@@ -5,6 +5,7 @@ description = "AI agent that diagnoses Linux failures, with a benchmark and RL e
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.28",
     "jinja2>=3.1.6",
     "openai>=3.69.1",
     "pydantic>=2.14.4",
