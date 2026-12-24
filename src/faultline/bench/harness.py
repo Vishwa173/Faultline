@@ -20,6 +20,7 @@ ID, template, seed and instance digest.
 
 import contextlib
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -69,6 +70,9 @@ class BenchConfig(BaseModel):
     model: str | None = None
     base_url: str | None = None
     think: bool | None = None
+    # Sampling temperature; None keeps the provider default (0 for local models). Teacher data
+    # collection samples at 0.7 so that repeated attempts differ.
+    temperature: float | None = Field(default=None, ge=0, le=2)
     min_interval: float = 0.0
     prompt: str = DEFAULT_PROMPT_ID
     max_steps: int = Field(default=15, ge=1)
@@ -78,6 +82,9 @@ class BenchConfig(BaseModel):
     templates: list[str] = []  # empty: every template of the split
     seeds: str = "0"
     trials: int = Field(default=1, ge=1)
+    # Data collection only: once a template has this many verified fixes, its remaining trials
+    # are skipped. Evaluation configs leave it unset, so every trial runs.
+    stop_template_after: int | None = Field(default=None, ge=1)
     # Sandboxes at once. One local GPU serves one request at a time, so more workers mostly
     # overlap sandbox set-up and grading with inference.
     parallel: int = Field(default=2, ge=1)
@@ -103,6 +110,7 @@ class TrialResult(BaseModel):
     model: str
     prompt: str
     think: bool | None
+    temperature: float | None = None
     git_commit: str
     image_id: str
     stop_reason: str
@@ -128,7 +136,9 @@ def _sandbox(inst: Instance) -> AbstractContextManager[Any]:
 
 
 def _backend(cfg: BenchConfig) -> ModelBackend:
-    return make_backend(cfg.provider, cfg.model, cfg.base_url, cfg.think, cfg.min_interval)
+    return make_backend(
+        cfg.provider, cfg.model, cfg.base_url, cfg.think, cfg.min_interval, cfg.temperature
+    )
 
 
 @cache
@@ -303,6 +313,7 @@ class Episode:
             model=outcome.model,
             prompt=self.cfg.prompt,
             think=self.cfg.think,
+            temperature=self.cfg.temperature,
             git_commit=git_commit(),
             image_id="replay" if inst.replay else image_id(inst.image),
             stop_reason=outcome.stop_reason,
@@ -385,6 +396,40 @@ def load_results(out_dir: Path) -> list[TrialResult]:
     ]
 
 
+class TemplateStop:
+    """``stop_template_after``: counts verified fixes per template, shared across workers."""
+
+    def __init__(self, limit: int | None, counts: dict[str, int] | None = None):
+        self.limit = limit
+        self.counts = dict(counts or {})
+        self._lock = threading.Lock()
+
+    def blocked(self, template_id: str) -> bool:
+        with self._lock:
+            return self.limit is not None and self.counts.get(template_id, 0) >= self.limit
+
+    def record(self, result: TrialResult) -> None:
+        if result.fix.verified:
+            with self._lock:
+                self.counts[result.template_id] = self.counts.get(result.template_id, 0) + 1
+
+
+def collection_order(trials: list[tuple[str, int, int]]) -> list[int]:
+    """Indices of ``(template, seed, trial)`` keys in breadth-first order: every template's
+    first instance, then every template's second, ... so that early stopping and a session that
+    ends early both leave every template sampled."""
+    return sorted(range(len(trials)), key=lambda i: (trials[i][1], trials[i][2], trials[i][0]))
+
+
+def successes(out_dir: Path) -> dict[str, int]:
+    """Verified fixes per template among the results already in ``out_dir``."""
+    counts: dict[str, int] = {}
+    for r in load_results(out_dir):
+        if r.fix.verified:
+            counts[r.template_id] = counts.get(r.template_id, 0) + 1
+    return counts
+
+
 def run_bench(
     cfg: BenchConfig,
     out_dir: Path,
@@ -398,6 +443,9 @@ def run_bench(
     status = [_status(result_path(out_dir, inst, t), inst) for inst, t in trials]
     todo = [trial for trial, st in zip(trials, status, strict=True) if st != "done"]
     n_stale = status.count("stale")
+    if cfg.stop_template_after is not None:
+        keys = [(inst.template_id, inst.seed, t) for inst, t in todo]
+        todo = [todo[i] for i in collection_order(keys)]
     if limit is not None:
         todo = todo[:limit]
     # Archive only the stale trials that are about to rerun, so --limit leaves the rest in place.
@@ -407,11 +455,17 @@ def run_bench(
     progress(f"{cfg.name}: {len(trials)} trials, {status.count('done')} already done, "
              f"running {len(todo)} ({n_stale} stale)")  # fmt: skip
     errors: list[str] = []
+    stop = TemplateStop(cfg.stop_template_after, successes(out_dir))
+
+    def one(inst: Instance, t: int) -> TrialResult | None:
+        if stop.blocked(inst.template_id):
+            return None
+        r = run_trial(cfg, inst, t, out_dir, backend, sandbox)
+        stop.record(r)
+        return r
+
     with ThreadPoolExecutor(max_workers=cfg.parallel) as pool:
-        futures = {
-            pool.submit(run_trial, cfg, inst, t, out_dir, backend, sandbox): (inst, t)
-            for inst, t in todo
-        }
+        futures = {pool.submit(one, inst, t): (inst, t) for inst, t in todo}
         for n, future in enumerate(as_completed(futures), 1):
             inst, t = futures[future]
             label = f"[{n}/{len(todo)}] {inst.template_id} seed {inst.seed} trial {t}"
@@ -420,6 +474,9 @@ def run_bench(
             except Exception as e:  # an infrastructure failure, not an agent failure
                 errors.append(f"{label}: {type(e).__name__}: {e}")
                 progress(f"{label}: ERROR {type(e).__name__}: {e}")
+                continue
+            if r is None:
+                progress(f"{label}: skipped ({cfg.stop_template_after} verified fixes reached)")
                 continue
             fix = "fixed" if r.fix.verified else ("fix failed" if r.fix.attempted else "no fix")
             verdict = "PASS" if r.rules.passed else "fail"

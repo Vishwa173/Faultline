@@ -303,3 +303,48 @@ def test_train_configs_cannot_reach_dev_or_test_seeds():
         harness.instances(harness.BenchConfig(name="x", seeds="10000"))
     with pytest.raises(ValueError, match="not test seeds"):
         harness.instances(harness.BenchConfig(name="x", split="test", seeds="0"))
+
+
+def test_collection_order_is_breadth_first():
+    keys = [("b", 0, 0), ("a", 1, 0), ("a", 0, 1), ("a", 0, 0), ("b", 0, 1)]
+    ordered = [keys[i] for i in harness.collection_order(keys)]
+    assert ordered == [("a", 0, 0), ("b", 0, 0), ("a", 0, 1), ("b", 0, 1), ("a", 1, 0)]
+
+
+def test_a_template_stops_after_enough_verified_fixes(tmp_path):
+    cfg = CFG.model_copy(update={"trials": 3, "stop_template_after": 1, "parallel": 1})
+
+    @contextmanager
+    def sandbox(inst):
+        yield FakeBox(inst)
+
+    lines: list[str] = []
+    results, errors = harness.run_bench(
+        cfg, tmp_path, lambda _c: SubmitBackend(by_report), sandbox, lines.append
+    )
+    assert errors == []
+    per_template = {t: sum(r.template_id == t for r in results) for t in cfg.templates}
+    assert per_template == {t: 1 for t in cfg.templates}  # the rest were skipped
+    assert sum("skipped" in line for line in lines) == len(INSTANCES) * 3 - len(cfg.templates)
+
+    # A rerun counts the verified fixes already on disk and runs nothing.
+    again, _ = harness.run_bench(
+        cfg, tmp_path, lambda _c: SubmitBackend(by_report), sandbox, lines.append
+    )
+    assert len(again) == len(results)
+
+
+def test_temperature_reaches_the_backend_and_the_result(tmp_path):
+    from faultline.backends.factory import Provider, make_backend
+
+    assert make_backend(Provider.ollama).temperature == 0.0
+    assert make_backend(Provider.ollama, temperature=0.7).temperature == 0.7
+    cfg = CFG.model_copy(update={"temperature": 0.7})
+
+    @contextmanager
+    def sandbox(inst):
+        yield FakeBox(inst)
+
+    r = harness.run_trial(cfg, INSTANCES[0], 0, tmp_path, lambda _c: SubmitBackend(by_report),
+                          sandbox)  # fmt: skip
+    assert r.temperature == 0.7

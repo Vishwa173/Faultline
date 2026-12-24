@@ -1,3 +1,4 @@
+# Prompt v2: the first Kaggle run (Dec 24-25), a pipeline test, superseded by the -v3 config.
 # The teacher (Qwen3.5-35B-A3B, Apache-2.0, 4-bit) on the dev split, same loop and settings as
 # the base student. Its training traces come from train seeds only; this is its baseline row.
 name: dev-teacher-qwen35b

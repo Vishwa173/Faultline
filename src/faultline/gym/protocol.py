@@ -39,6 +39,7 @@ class TrialRef(BaseModel):
 class PlanResponse(BaseModel):
     trials: list[TrialRef]  # unfinished, in a stable order
     done: int
+    successes: dict[str, int] = {}  # verified fixes per template so far
 
 
 class OpenRequest(BaseModel):

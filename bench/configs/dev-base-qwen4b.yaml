@@ -1,3 +1,4 @@
+# Prompt v2: the first Kaggle run (Dec 24-25), a pipeline test, superseded by the -v3 config.
 # The base student on the dev split (train templates, frozen dev seeds), served by Ollama on
 # Kaggle's T4s and driven through the environment server. Every training claim is relative to it.
 name: dev-base-qwen4b

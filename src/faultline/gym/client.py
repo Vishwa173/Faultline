@@ -21,8 +21,10 @@ from faultline.bench.harness import (
     AgentOutcome,
     BackendFactory,
     BenchConfig,
+    TemplateStop,
     TrialResult,
     _backend,
+    collection_order,
     git_commit,
 )
 from faultline.executors import ExecResult, ExecutorError
@@ -209,14 +211,26 @@ def run_remote(
 ) -> tuple[list[TrialResult], list[str]]:
     """Run a config's unfinished trials through the server. Returns results and errors."""
     plan = client.plan(cfg, commit or git_commit())
-    todo = plan.trials[:limit] if limit is not None else plan.trials
+    todo = plan.trials
+    if cfg.stop_template_after is not None:
+        keys = [(r.template_id, r.seed, r.trial) for r in todo]
+        todo = [todo[i] for i in collection_order(keys)]
+    if limit is not None:
+        todo = todo[:limit]
     progress(f"{cfg.name}: {plan.done} trials already done, running {len(todo)}")
     results: list[TrialResult] = []
     errors: list[str] = []
+    stop = TemplateStop(cfg.stop_template_after, plan.successes)
+
+    def one(ref: TrialRef) -> TrialResult | None:
+        if stop.blocked(ref.template_id):
+            return None
+        r = run_remote_trial(client, cfg, ref, trace_dir, backend)
+        stop.record(r)
+        return r
+
     with ThreadPoolExecutor(max_workers=cfg.parallel) as pool:
-        futures = {
-            pool.submit(run_remote_trial, client, cfg, ref, trace_dir, backend): ref for ref in todo
-        }
+        futures = {pool.submit(one, ref): ref for ref in todo}
         for n, future in enumerate(as_completed(futures), 1):
             ref = futures[future]
             label = f"[{n}/{len(todo)}] {ref.template_id} seed {ref.seed} trial {ref.trial}"
@@ -225,6 +239,9 @@ def run_remote(
             except Exception as e:  # an infrastructure failure, not an agent failure
                 errors.append(f"{label}: {type(e).__name__}: {e}")
                 progress(f"{label}: ERROR {type(e).__name__}: {e}")
+                continue
+            if r is None:
+                progress(f"{label}: skipped ({cfg.stop_template_after} verified fixes reached)")
                 continue
             results.append(r)
             fix = "fixed" if r.fix.verified else ("fix failed" if r.fix.attempted else "no fix")

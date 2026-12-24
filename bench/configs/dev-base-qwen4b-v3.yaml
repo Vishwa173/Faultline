@@ -1,0 +1,14 @@
+# Prompt v3, frozen for training (Dec 25): the baseline every SFT and RL result is compared to.
+# The base student on the dev split (train templates, frozen dev seeds), served by Ollama on
+# Kaggle's T4s and driven through the environment server. Every training claim is relative to it.
+name: dev-base-qwen4b-v3
+provider: ollama
+model: qwen3.5:4b
+think: false
+prompt: system_v3
+max_steps: 15
+max_context_tokens: 12000
+split: dev
+seeds: "10000-10004"
+trials: 1
+parallel: 4

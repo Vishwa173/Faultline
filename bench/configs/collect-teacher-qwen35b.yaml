@@ -1,0 +1,16 @@
+# Teacher runs for SFT: the teacher on train instances only (seeds 0-9 of 0-9999), 4 sampled
+# attempts each at temperature 0.7, prompt v3. A template stops once it has 15 verified fixes,
+# so easy templates do not use the GPU budget that hard ones need. Never dev or test seeds.
+name: collect-teacher-qwen35b
+provider: ollama
+model: qwen3.5:35b-a3b
+think: false
+temperature: 0.7
+prompt: system_v3
+max_steps: 15
+max_context_tokens: 12000
+split: train
+seeds: "0-9"
+trials: 4
+stop_template_after: 15
+parallel: 4

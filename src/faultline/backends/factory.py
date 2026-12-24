@@ -33,7 +33,10 @@ def make_backend(
     base_url: str | None = None,
     think: bool | None = None,
     min_interval: float = 0.0,
+    temperature: float | None = None,
 ) -> OpenAICompatBackend:
+    """``temperature`` None keeps each provider's default: 0 for local models, the server's
+    own default for Gemini (Google advises against lowering it for Gemini 3 and later)."""
     if provider is Provider.gemini:
         api_key = os.environ.get(GEMINI_KEY_ENV)
         if not api_key:
@@ -45,7 +48,7 @@ def make_backend(
             base_url=base_url or GEMINI_URL,
             api_key=api_key,
             # Google advises the default temperature for Gemini 3 and later.
-            temperature=None,
+            temperature=temperature,
             reasoning_effort=effort,
             max_retries=GEMINI_MAX_RETRIES,
             min_interval_s=min_interval,
@@ -54,6 +57,7 @@ def make_backend(
         model or OLLAMA_DEFAULT_MODEL,
         base_url=base_url or OLLAMA_URL,
         api_key=os.environ.get("FAULTLINE_API_KEY", "ollama"),
+        temperature=0.0 if temperature is None else temperature,
         reasoning_effort=None if think else "none",
         min_interval_s=min_interval,
     )

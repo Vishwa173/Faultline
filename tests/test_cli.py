@@ -73,7 +73,7 @@ def test_provider_settings(monkeypatch):
     assert gemini["reasoning_effort"] is None and gemini_low["reasoning_effort"] == "minimal"
     assert gemini["max_retries"] > 2
     assert (ollama["model"], ollama["reasoning_effort"]) == ("qwen3.5:4b", "none")
-    assert "temperature" not in ollama  # the backend's deterministic default
+    assert ollama["temperature"] == 0.0  # deterministic unless a config samples
 
 
 def test_container_and_image_are_exclusive():

@@ -35,6 +35,7 @@ from faultline.bench.harness import (
     git_commit,
     instances,
     result_path,
+    successes,
 )
 from faultline.executors import Executor
 from faultline.gym.protocol import (
@@ -166,7 +167,7 @@ class GymServer:
                     done += 1
                 else:
                     todo.append(TrialRef(template_id=inst.template_id, seed=inst.seed, trial=t))
-        return PlanResponse(trials=todo, done=done)
+        return PlanResponse(trials=todo, done=done, successes=successes(out))
 
     # Episodes
 
