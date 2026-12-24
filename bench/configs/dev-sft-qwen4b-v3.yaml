@@ -1,0 +1,14 @@
+# The SFT student on the dev split: the same instances, prompt and serving (Ollama, Q4_K_M, the
+# base model's renderer) as dev-base-qwen4b-v3, so the difference is the training alone.
+# faultline-sft is built on Kaggle by notebooks/kaggle_train.py.
+name: dev-sft-qwen4b-v3
+provider: ollama
+model: faultline-sft
+think: false
+prompt: system_v3
+max_steps: 15
+max_context_tokens: 12000
+split: dev
+seeds: "10000-10004"
+trials: 1
+parallel: 4

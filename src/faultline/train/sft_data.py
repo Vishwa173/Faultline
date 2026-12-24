@@ -129,12 +129,19 @@ def select(results: list[TrialResult], cap: int) -> tuple[list[TrialResult], lis
 
 def build(out_dir: Path, dest: Path, cap: int = 30) -> dict[str, Any]:
     """Write the selected conversations of ``out_dir``'s runs to ``dest`` (JSONL); return stats."""
-    results = load_results(out_dir)
+    return build_many([out_dir], dest, cap)
+
+
+def build_many(out_dirs: list[Path], dest: Path, cap: int = 30) -> dict[str, Any]:
+    """:func:`build` over the runs of several result folders, capped per template overall."""
+    loaded = [(d, r) for d in out_dirs for r in load_results(d)]
+    where = {id(r): d for d, r in loaded}
+    results = [r for _, r in loaded]
     selected, rejected = select(results, cap)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w") as f:
         for r in selected:
-            f.write(json.dumps(conversation(out_dir, r), ensure_ascii=False) + "\n")
+            f.write(json.dumps(conversation(where[id(r)], r), ensure_ascii=False) + "\n")
     reasons: dict[str, int] = defaultdict(int)
     for rej in rejected:
         reasons[rej.reason] += 1

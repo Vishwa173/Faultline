@@ -487,6 +487,24 @@ def cleanup(
     console.print(f"Removed {len(names)}.")
 
 
+@app.command("sft-data")
+def sft_data_cmd(
+    configs: Annotated[list[Path], typer.Argument(help="Teacher collection configs.")],
+    out: Annotated[Path, typer.Option(help="Output JSONL.")] = Path("data/sft/train.jsonl"),
+    cap: Annotated[int, typer.Option(min=1, help="Most conversations per template.")] = 30,
+) -> None:
+    """Turn teacher runs into SFT conversations: verified, grounded, train seeds only, capped."""
+    import json
+
+    from faultline.train import sft_data
+
+    dirs = [_results_dir(c)[1] for c in configs]
+    stats = sft_data.build_many(dirs, out, cap)
+    typer.echo(json.dumps(stats, indent=2))
+    if not stats["selected"]:
+        raise typer.Exit(1)
+
+
 replay_app = typer.Typer(no_args_is_help=True, help="Log-replay recordings.")
 app.add_typer(replay_app, name="replay")
 
