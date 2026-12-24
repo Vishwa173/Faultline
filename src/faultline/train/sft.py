@@ -1,0 +1,206 @@
+"""Supervised fine-tuning of the student on teacher conversations: QLoRA, assistant tokens only.
+
+Runs on one Kaggle T4 (16 GB, no bf16): the base model is loaded in 4-bit NF4 with fp16
+compute, LoRA adapters are trained on every linear layer of the language model, and the loss
+covers only what the assistant wrote (see :func:`faultline.train.sft_data.assistant_spans`).
+Tool output, the system prompt and the user's report are context, not targets.
+
+A plain ``transformers.Trainer`` with our own labels is used instead of TRL's assistant-only
+loss, which depends on generation markers that the Qwen3.5 chat template does not have.
+"""
+
+import json
+import math
+import random
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from faultline.train.sft_data import assistant_spans, label_mask
+
+IGNORE = -100
+
+
+@dataclass
+class SFTConfig:
+    base_model: str = "Qwen/Qwen3.5-4B"
+    data: str = "data/sft/train.jsonl"
+    out_dir: str = "checkpoints/sft"
+    max_len: int = 12288  # the agent's context budget (12000) plus the last reply
+    lora_r: int = 16
+    lora_alpha: int = 32
+    lora_dropout: float = 0.05
+    lr: float = 1e-4
+    epochs: float = 2.0
+    grad_accum: int = 16  # conversations per optimizer step
+    warmup_ratio: float = 0.03
+    eval_fraction: float = 0.05  # held-out conversations, by template-seed, for the eval loss
+    seed: int = 0
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def render(tokenizer, record: dict[str, Any]) -> str:
+    """The conversation as the model sees it: thinking off, tools in the system turn."""
+    return tokenizer.apply_chat_template(
+        record["messages"], tools=record["tools"], tokenize=False, enable_thinking=False
+    )
+
+
+def encode(tokenizer, record: dict[str, Any], max_len: int) -> dict[str, list[int]] | None:
+    """Token ids and labels, with every token outside an assistant turn ignored. Returns None
+    for a conversation longer than ``max_len``: it is dropped, not truncated, since cutting it
+    would train on a run that never reaches its diagnosis."""
+    text = render(tokenizer, record)
+    enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    ids = enc["input_ids"]
+    if len(ids) > max_len:
+        return None
+    mask = label_mask(enc["offset_mapping"], assistant_spans(text))
+    labels = [t if m else IGNORE for t, m in zip(ids, mask, strict=True)]
+    if all(x == IGNORE for x in labels):
+        raise ValueError(f"no assistant tokens in {record['meta']}")
+    return {"input_ids": ids, "labels": labels}
+
+
+def split_records(records: list[dict[str, Any]], fraction: float, seed: int):
+    """Hold out whole instances (template, seed), so that no eval conversation shares an
+    instance with a training one."""
+    keys = sorted({(r["meta"]["template_id"], r["meta"]["seed"]) for r in records})
+    random.Random(seed).shuffle(keys)
+    held = set(keys[: max(1, math.ceil(len(keys) * fraction))]) if fraction > 0 else set()
+    train = [r for r in records if (r["meta"]["template_id"], r["meta"]["seed"]) not in held]
+    evals = [r for r in records if (r["meta"]["template_id"], r["meta"]["seed"]) in held]
+    return train, evals
+
+
+def lora_targets(model) -> list[str]:
+    """Names of the language model's linear layers (attention, linear attention and MLP); the
+    vision tower and the output head are left frozen."""
+    import torch.nn as nn
+
+    names = set()
+    for name, module in model.named_modules():
+        if "visual" in name or "vision" in name or name.endswith("lm_head"):
+            continue
+        if isinstance(module, nn.Linear) or type(module).__name__ == "Linear4bit":
+            names.add(name.rsplit(".", 1)[-1])
+    return sorted(names)
+
+
+def train(cfg: SFTConfig) -> dict[str, Any]:
+    import torch
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from transformers import (
+        AutoModelForImageTextToText,
+        AutoTokenizer,
+        BitsAndBytesConfig,
+        Trainer,
+        TrainingArguments,
+    )
+
+    out = Path(cfg.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    tokenizer = AutoTokenizer.from_pretrained(cfg.base_model)
+    records = [json.loads(line) for line in Path(cfg.data).read_text().splitlines() if line]
+    train_recs, eval_recs = split_records(records, cfg.eval_fraction, cfg.seed)
+
+    def encode_all(recs):
+        encoded = [encode(tokenizer, r, cfg.max_len) for r in recs]
+        return [e for e in encoded if e is not None], sum(e is None for e in encoded)
+
+    train_set, dropped_train = encode_all(train_recs)
+    eval_set, dropped_eval = encode_all(eval_recs)
+
+    model = AutoModelForImageTextToText.from_pretrained(
+        cfg.base_model,
+        quantization_config=BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.float16,
+            bnb_4bit_use_double_quant=True,
+        ),
+        dtype=torch.float16,
+        device_map={"": 0},
+    )
+    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    targets = lora_targets(model)
+    model = get_peft_model(
+        model,
+        LoraConfig(
+            r=cfg.lora_r,
+            lora_alpha=cfg.lora_alpha,
+            lora_dropout=cfg.lora_dropout,
+            target_modules=targets,
+            exclude_modules=r".*(visual|vision).*",
+            task_type="CAUSAL_LM",
+        ),
+    )
+
+    def collate(batch):
+        width = max(len(b["input_ids"]) for b in batch)
+        pad = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
+        ids = [b["input_ids"] + [pad] * (width - len(b["input_ids"])) for b in batch]
+        labels = [b["labels"] + [IGNORE] * (width - len(b["labels"])) for b in batch]
+        attn = [[1] * len(b["input_ids"]) + [0] * (width - len(b["input_ids"])) for b in batch]
+        return {
+            "input_ids": torch.tensor(ids),
+            "labels": torch.tensor(labels),
+            "attention_mask": torch.tensor(attn),
+        }
+
+    args = TrainingArguments(
+        output_dir=str(out),
+        per_device_train_batch_size=1,
+        per_device_eval_batch_size=1,
+        gradient_accumulation_steps=cfg.grad_accum,
+        num_train_epochs=cfg.epochs,
+        learning_rate=cfg.lr,
+        lr_scheduler_type="cosine",
+        warmup_ratio=cfg.warmup_ratio,
+        fp16=True,
+        bf16=False,
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        logging_steps=1,
+        eval_strategy="epoch" if eval_set else "no",
+        save_strategy="epoch",
+        save_total_limit=2,
+        report_to=[],
+        seed=cfg.seed,
+        remove_unused_columns=False,
+        group_by_length=False,
+    )
+    trainer = Trainer(
+        model=model,
+        args=args,
+        train_dataset=train_set,
+        eval_dataset=eval_set or None,
+        data_collator=collate,
+    )
+    result = trainer.train()
+    model.save_pretrained(out / "adapter")
+    tokenizer.save_pretrained(out / "adapter")
+    stats = {
+        "config": asdict(cfg),
+        "lora_targets": targets,
+        "conversations": {"train": len(train_set), "eval": len(eval_set)},
+        "dropped_over_max_len": {"train": dropped_train, "eval": dropped_eval},
+        "trained_tokens": sum(sum(x != IGNORE for x in e["labels"]) for e in train_set),
+        "train_loss": result.training_loss,
+        "log_history": trainer.state.log_history,
+    }
+    (out / "train_stats.json").write_text(json.dumps(stats, indent=2))
+    return stats
+
+
+def merge(base_model: str, adapter: str, dest: str) -> None:
+    """Fold the adapter into fp16 base weights, for conversion to GGUF and serving by Ollama,
+    the same server the base model was measured with."""
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    model = AutoModelForImageTextToText.from_pretrained(base_model, dtype=torch.float16)
+    model = PeftModel.from_pretrained(model, adapter).merge_and_unload()
+    model.save_pretrained(dest, safe_serialization=True)
+    AutoProcessor.from_pretrained(base_model).save_pretrained(dest)

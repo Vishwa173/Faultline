@@ -94,3 +94,15 @@ def test_assistant_spans_skip_the_empty_think_block_and_keep_the_end_marker():
 def test_label_mask_marks_only_tokens_inside_spans():
     offsets = [(0, 2), (2, 4), (4, 6), (6, 8), (8, 8)]
     assert sft_data.label_mask(offsets, [(2, 6)]) == [False, True, True, False, False]
+
+
+def test_eval_split_holds_out_whole_instances():
+    from faultline.train.sft import split_records
+
+    recs = [{"meta": {"template_id": t, "seed": s, "trial": k}}
+            for t in "abcd" for s in range(5) for k in range(3)]  # fmt: skip
+    train, evals = split_records(recs, 0.1, seed=0)
+    assert len(train) + len(evals) == len(recs) and evals
+    key = lambda r: (r["meta"]["template_id"], r["meta"]["seed"])  # noqa: E731
+    assert not {key(r) for r in train} & {key(r) for r in evals}
+    assert split_records(recs, 0.1, seed=0) == (train, evals)  # deterministic
