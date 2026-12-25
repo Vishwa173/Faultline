@@ -6,8 +6,13 @@
     python notebooks/push_kaggle.py --train data/sft/train.jsonl [--smoke] \\
         [--server URL bench/configs/dev-sft-qwen4b-v3.yaml]
 
+    FAULTLINE_GYM_TOKEN=... python notebooks/push_kaggle.py --server URL \\
+        --gguf faultline-train bench/configs/dev-sft-qwen4b-v3.yaml
+
 With ``--train`` the SFT data is uploaded as a private dataset (a new version each push) and the
 kernel fine-tunes, builds the Ollama model, and runs the given configs (if any) as evaluations.
+With ``--gguf KERNEL`` a bench kernel instead serves the model that a finished training kernel
+left as output (``--model-name``), so evaluation can run in a session of its own.
 
 The kernel runs the commit at HEAD, which must be clean and pushed (the kernel clones it). The
 Gym token is written into the private kernel's source, because the Kaggle API cannot attach
@@ -82,6 +87,7 @@ def main() -> None:
     parser.add_argument("--smoke", action="store_true", help="with --train: a few steps only")
     parser.add_argument("--model-name", default="faultline-sft", help="the Ollama model built")
     parser.add_argument("--sft", default="{}", help="JSON overrides for SFTConfig")
+    parser.add_argument("--gguf", help="bench: serve --model-name from this kernel's output")
     args = parser.parse_args()
     slug = args.slug or ("faultline-train" if args.train else "faultline-bench")
 
@@ -90,6 +96,8 @@ def main() -> None:
         sys.exit("configs need --server and FAULTLINE_GYM_TOKEN set to the server's token")
     if not args.train and not args.configs:
         sys.exit("give configs to run, or --train DATA")
+    if args.gguf and args.train:
+        sys.exit("--gguf is for a bench kernel; a training kernel builds its own model")
     if git("status", "--porcelain", "--untracked-files=no"):
         sys.exit("the work tree has uncommitted changes; commit and push first")
     commit = git("rev-parse", "HEAD")
@@ -112,7 +120,10 @@ def main() -> None:
         "parallel": args.parallel,
     }
     user = kaggle_user()
-    datasets = []
+    datasets, kernels = [], []
+    if args.gguf:
+        kernels = [args.gguf if "/" in args.gguf else f"{user}/{args.gguf}"]
+        params["imports"] = [args.model_name]
     if args.train:
         dataset = upload_dataset(user, args.train)
         datasets = [dataset]
@@ -139,7 +150,7 @@ def main() -> None:
         "enable_internet": True,
         "dataset_sources": datasets,
         "competition_sources": [],
-        "kernel_sources": [],
+        "kernel_sources": kernels,
         "model_sources": [],
     }
     (BUILD / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))

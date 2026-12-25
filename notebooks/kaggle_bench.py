@@ -5,6 +5,10 @@ the repository at the exact commit the server runs, serves each config's model w
 same server and version as the laptop, so local and Kaggle runs use the same weights and chat
 template), and runs ``faultline gym run``. The server grades every trial and keeps the results;
 the kernel keeps local copies of the traces in /kaggle/working.
+
+A model in PARAMS["imports"] is not pulled: it is the Q4_K_M GGUF that ``kaggle_train.py`` left
+as output, attached to this kernel as a kernel source, and is imported with the serving settings
+the training kernel uses, so it is served exactly as it was there.
 """
 
 import json
@@ -19,6 +23,14 @@ PARAMS = json.loads("""__PARAMS__""")
 WORK = Path("/kaggle/working")
 REPO = WORK / "faultline"
 OLLAMA = "http://127.0.0.1:11434"
+# The base model's serving settings; the same as kaggle_train.py's (tests/test_kaggle.py checks).
+MODELFILE_TAIL = """RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER presence_penalty 1.5
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+"""
 
 
 def sh(cmd: str, check: bool = True, env: dict | None = None) -> int:
@@ -36,6 +48,29 @@ def wait_for(url: str, seconds: float) -> None:
             if time.monotonic() > deadline:
                 raise
             time.sleep(1)
+
+
+def find_input(name: str, seconds: float = 600) -> Path:
+    """A file attached under /kaggle/input, wherever Kaggle mounted it, waiting for a mount
+    that is still being prepared."""
+    deadline = time.monotonic() + seconds
+    while True:
+        found = sorted(Path("/kaggle/input").rglob(name))
+        if found:
+            print(f"found: {found[0]}", flush=True)
+            return found[0]
+        if time.monotonic() > deadline:
+            sh("find /kaggle/input -maxdepth 4 | head -50", check=False)
+            raise FileNotFoundError(f"{name} is not under /kaggle/input")
+        time.sleep(15)
+
+
+def import_gguf(name: str) -> None:
+    """Serve the model the training kernel built, from its attached Q4_K_M GGUF."""
+    modelfile = WORK / f"{name}.Modelfile"
+    modelfile.write_text(f"FROM {find_input(f'{name}-Q4_K_M.gguf')}\n{MODELFILE_TAIL}")
+    sh(f"ollama create {name} -f {modelfile}")
+    sh(f"ollama show {name}")
 
 
 def main() -> None:
@@ -58,12 +93,16 @@ def main() -> None:
         ["ollama", "serve"], env=ollama_env, stdout=log, stderr=subprocess.STDOUT
     )
     wait_for(f"{OLLAMA}/api/version", 60)
+    imports = PARAMS.get("imports", [])
+    for name in imports:
+        import_gguf(name)
 
     gym_env = os.environ | {"FAULTLINE_GYM_TOKEN": PARAMS["token"]}
     summary = {}
     for run in PARAMS["runs"]:
         name, model = run["name"], run["model"]
-        sh(f"ollama pull {model}")
+        if model not in imports:
+            sh(f"ollama pull {model}")
         started = time.monotonic()
         code = sh(
             f"cd {REPO} && .venv/bin/faultline gym run {run['config']} "

@@ -29,6 +29,7 @@ SCRATCH = Path("/tmp/faultline")  # not saved as output, and not under the 20 GB
 OLLAMA = "http://127.0.0.1:11434"
 
 # The base model's serving settings, from `ollama show qwen3.5:4b --modelfile` (Ollama 0.40.22).
+# kaggle_bench.py has the same, for a model imported from this kernel's output.
 MODELFILE_TAIL = """RENDERER qwen3.5
 PARSER qwen3.5
 PARAMETER presence_penalty 1.5
