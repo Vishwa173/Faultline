@@ -146,6 +146,7 @@ def register_chunked_attention() -> str:
 def train(cfg: SFTConfig) -> dict[str, Any]:
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from torch.utils.checkpoint import checkpoint
     from transformers import (
         AutoModelForImageTextToText,
         AutoTokenizer,
@@ -243,11 +244,24 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
             base = model.get_base_model()
             with torch.autocast("cuda", dtype=torch.float16):
                 hidden = base.model(input_ids=ids, use_cache=False)[0][0]
-                logits = base.lm_head(hidden[keep.to(hidden.device)])
-            loss = torch.nn.functional.cross_entropy(
-                logits.float(), targets[keep].to(logits.device)
-            )
-            out = {"logits": logits}
+            selected = hidden[keep.to(hidden.device)]
+            wanted = targets[keep].to(base.lm_head.weight.device)
+
+            def head_loss(h, t):
+                with torch.autocast("cuda", dtype=torch.float16):
+                    logits = base.lm_head(h)
+                return torch.nn.functional.cross_entropy(logits.float(), t, reduction="sum")
+
+            # Even only the trained positions make a large logits block (3,200 positions x
+            # 248k vocabulary is 3 GB in fp32), so the head and the loss run in checkpointed
+            # chunks: each chunk's logits are dropped and recomputed in the backward pass.
+            total = sum(
+                checkpoint(head_loss, selected[i : i + 512], wanted[i : i + 512],
+                           use_reentrant=False)
+                for i in range(0, len(keep), 512)
+            )  # fmt: skip
+            loss = total / len(keep)
+            out = {"logits": None}
             if model.training:
                 self.step_log.append(
                     {
