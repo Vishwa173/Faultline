@@ -200,6 +200,8 @@ def main() -> None:
     gym_env = os.environ | {"FAULTLINE_GYM_TOKEN": PARAMS.get("token", "")}
     for run in PARAMS["evals"]:
         t = time.monotonic()
+        if run["model"] != PARAMS["model_name"]:
+            sh(f"ollama pull {run['model']}")  # e.g. the base, to rerun its unfinished trials
         code = sh(
             f"cd {REPO} && faultline gym run {run['config']} --server {PARAMS['server']} "
             f"--traces {WORK / 'traces' / run['name']}",
