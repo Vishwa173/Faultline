@@ -79,6 +79,21 @@ def build_ollama_model(merged: Path, name: str) -> str:
     return "llama.cpp-convert"
 
 
+def find_data(name: str, seconds: float = 600) -> Path:
+    """The attached dataset's file, wherever Kaggle mounted it under /kaggle/input (the layout
+    has changed between Kaggle versions), waiting for a mount that is still being prepared."""
+    deadline = time.monotonic() + seconds
+    while True:
+        found = sorted(Path("/kaggle/input").rglob(name))
+        if found:
+            print(f"data: {found[0]}", flush=True)
+            return found[0]
+        if time.monotonic() > deadline:
+            sh("find /kaggle/input -maxdepth 4 | head -50", check=False)
+            raise FileNotFoundError(f"{name} is not under /kaggle/input")
+        time.sleep(15)
+
+
 def main() -> None:
     summary: dict = {"params": {k: v for k, v in PARAMS.items() if k != "token"}}
     t0 = time.monotonic()
@@ -92,7 +107,7 @@ def main() -> None:
 
     # Training: one process on GPU 0, the stats written next to the adapter.
     t = time.monotonic()
-    data = Path(PARAMS["data"])
+    data = find_data(PARAMS["data"])
     if PARAMS["smoke"]:
         lines = data.read_text().splitlines()[:12]
         data = WORK / "smoke.jsonl"

@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -61,7 +62,14 @@ def upload_dataset(user: str, data: Path, slug: str = "faultline-sft-data") -> s
     else:
         cmd = ["kaggle", "datasets", "create", "-p", str(stage)]  # private by default
     subprocess.run(cmd, check=True)
-    return ref
+    # A kernel pushed while its dataset is still being processed starts without it.
+    for _ in range(60):
+        status = subprocess.run(["kaggle", "datasets", "status", ref], capture_output=True,
+                                text=True).stdout.strip()  # fmt: skip
+        if status == "ready":
+            return ref
+        time.sleep(10)
+    sys.exit(f"dataset {ref} is not ready after 10 minutes (status: {status!r})")
 
 
 def main() -> None:
@@ -109,7 +117,7 @@ def main() -> None:
         dataset = upload_dataset(user, args.train)
         datasets = [dataset]
         params |= {
-            "data": f"/kaggle/input/{dataset.split('/')[1]}/{args.train.name}",
+            "data": args.train.name,
             "smoke": args.smoke,
             "sft": json.loads(args.sft),
             "model_name": args.model_name,
