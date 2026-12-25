@@ -25,6 +25,7 @@ from pathlib import Path
 PARAMS = json.loads("""__PARAMS__""")
 WORK = Path("/kaggle/working")
 REPO = WORK / "faultline"
+SCRATCH = Path("/tmp/faultline")  # not saved as output, and not under the 20 GB output cap
 OLLAMA = "http://127.0.0.1:11434"
 
 # The base model's serving settings, from `ollama show qwen3.5:4b --modelfile` (Ollama 0.40.22).
@@ -71,11 +72,15 @@ def build_ollama_model(merged: Path, name: str) -> dict:
     llama = WORK / "llama.cpp"
     sh(f"git clone --quiet --depth 1 https://github.com/ggml-org/llama.cpp {llama}")
     sh("pip install --quiet sentencepiece protobuf")
-    f16, q4 = WORK / "sft-f16.gguf", WORK / f"{name}-Q4_K_M.gguf"
+    # Intermediates go to /tmp: /kaggle/working (the saved output) is capped at 20 GB, and the
+    # merged weights (~9 GB) and the f16 GGUF (~8 GB) do not fit there together.
+    f16, q4 = SCRATCH / "sft-f16.gguf", WORK / f"{name}-Q4_K_M.gguf"
     sh(
         f"PYTHONPATH={llama / 'gguf-py'} python {llama / 'convert_hf_to_gguf.py'} {merged} "
         f"--outtype f16 --outfile {f16}"
     )
+    shutil.rmtree(merged, ignore_errors=True)
+    sh(f"df -h {SCRATCH} {WORK}", check=False)
     sh(
         f"cmake -S {llama} -B {llama / 'build'} -DGGML_CUDA=OFF -DLLAMA_CURL=OFF "
         "-DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF > /dev/null"
@@ -117,6 +122,7 @@ def find_data(name: str, seconds: float = 600) -> Path:
 def main() -> None:
     summary: dict = {"params": {k: v for k, v in PARAMS.items() if k != "token"}}
     t0 = time.monotonic()
+    SCRATCH.mkdir(parents=True, exist_ok=True)
     sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
     sh(f"git clone --quiet {PARAMS['repo']} {REPO}")
     sh(f"git -C {REPO} checkout --quiet {PARAMS['commit']}")
@@ -144,8 +150,11 @@ def main() -> None:
     sh(f"python -c {json.dumps(code)}")  # both GPUs: the model is split across them
     stage("train", summary, t)
 
+    for ckpt in (WORK / "sft").glob("checkpoint-*"):
+        shutil.rmtree(ckpt, ignore_errors=True)  # the final adapter is kept, not the checkpoints
     t = time.monotonic()
-    merged = WORK / "merged"
+    merged = SCRATCH / "merged"
+    sh(f"df -h {SCRATCH} {WORK}", check=False)
     sh(
         'python -c "from faultline.train.sft import merge; '
         f"merge({PARAMS['sft'].get('base_model', 'Qwen/Qwen3.5-4B')!r}, "
@@ -204,8 +213,6 @@ def main() -> None:
     log.close()
     shutil.rmtree(REPO, ignore_errors=True)
     shutil.rmtree(WORK / "llama.cpp", ignore_errors=True)  # the Q4_K_M GGUF stays as output
-    for ckpt in (WORK / "sft").glob("checkpoint-*"):
-        shutil.rmtree(ckpt, ignore_errors=True)  # the final adapter is kept, not the checkpoints
     stage("total", summary, t0)
 
 
