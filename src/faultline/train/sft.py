@@ -223,26 +223,31 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
 
     class AssistantLossTrainer(Trainer):
         """Next-token loss computed only where it counts. The vocabulary has ~248k entries, so
-        logits for every position of a 10k-token conversation would take ~10 GB in fp32;
-        ``logits_to_keep`` projects only the positions that predict an assistant token."""
+        logits for every position of a 10k-token conversation would take ~10 GB in fp32; the
+        head projects only the positions that predict an assistant token."""
 
         step_log: list[dict[str, Any]] = []
 
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
             ids, labels = inputs["input_ids"], inputs["labels"]
             targets = labels[0, 1:]
-            # Position p predicts token p + 1. The indices live on the CPU, which PyTorch accepts
-            # for a tensor on any device: with the model split, the final hidden states and the
-            # head can sit on different GPUs from the inputs.
-            keep = (targets != IGNORE).nonzero(as_tuple=True)[0].cpu()
+            keep = (targets != IGNORE).nonzero(as_tuple=True)[0]  # position p predicts p + 1
             started = time.monotonic()
             for i in range(torch.cuda.device_count()):
                 torch.cuda.reset_peak_memory_stats(i)
-            out = model(input_ids=ids, logits_to_keep=keep, use_cache=False)
-            logits = out.logits.reshape(-1, out.logits.shape[-1])
+            # The body and the head are called separately, not through `logits_to_keep`: with
+            # the model split across GPUs, accelerate moves every input (positions included) to
+            # the first GPU, while the final hidden states are on the last one.
+            # Calling them directly also skips the fp16 autocast the Trainer wraps around
+            # model(...), so it is applied here.
+            base = model.get_base_model()
+            with torch.autocast("cuda", dtype=torch.float16):
+                hidden = base.model(input_ids=ids, use_cache=False)[0][0]
+                logits = base.lm_head(hidden[keep.to(hidden.device)])
             loss = torch.nn.functional.cross_entropy(
-                logits.float(), targets.cpu()[keep].to(logits.device)
+                logits.float(), targets[keep].to(logits.device)
             )
+            out = {"logits": logits}
             if model.training:
                 self.step_log.append(
                     {
