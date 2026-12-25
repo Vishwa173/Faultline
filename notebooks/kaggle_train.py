@@ -4,7 +4,7 @@
 data attached as a private dataset. The kernel:
 
 1. clones the repository at the pushed commit and installs the training libraries;
-2. trains a QLoRA adapter (``faultline.train.sft``) on GPU 0;
+2. trains a QLoRA adapter (``faultline.train.sft``), the model split across both GPUs;
 3. merges it into fp16 weights and builds a Q4_K_M Ollama model with the base model's renderer,
    parser and sampling parameters, so base and SFT are measured under identical serving;
 4. optionally runs dev configs through the laptop's Gym server, as the bench kernel does.
@@ -109,7 +109,8 @@ def main() -> None:
     t = time.monotonic()
     data = find_data(PARAMS["data"])
     if PARAMS["smoke"]:
-        lines = data.read_text().splitlines()[:12]
+        # The longest conversations: if they fit in memory, every conversation does.
+        lines = sorted(data.read_text().splitlines(), key=len, reverse=True)[:12]
         data = WORK / "smoke.jsonl"
         data.write_text("\n".join(lines) + "\n")
     sft_args = {"data": str(data), "out_dir": str(WORK / "sft"), **PARAMS["sft"]}
@@ -120,7 +121,7 @@ def main() -> None:
         f"s = train(SFTConfig(**json.loads({json.dumps(json.dumps(sft_args))}))); "
         "print(json.dumps({k: v for k, v in s.items() if k != 'log_history'}, indent=2))"
     )
-    sh(f"CUDA_VISIBLE_DEVICES=0 python -c {json.dumps(code)}")
+    sh(f"python -c {json.dumps(code)}")  # both GPUs: the model is split across them
     stage("train", summary, t)
 
     t = time.monotonic()

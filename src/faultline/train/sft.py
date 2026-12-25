@@ -12,6 +12,7 @@ loss, which depends on generation markers that the Qwen3.5 chat template does no
 import json
 import math
 import random
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -120,9 +121,27 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
             bnb_4bit_use_double_quant=True,
         ),
         dtype=torch.float16,
-        device_map={"": 0},
+        # Layers split evenly across every visible GPU (Kaggle gives two T4s): one T4 ran out
+        # of memory on a 5.5k-token conversation. "auto" would put the whole 4-bit model on
+        # GPU 0 because it fits there, leaving no room for activations.
+        device_map="balanced",
     )
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    print(
+        json.dumps(
+            {
+                "gpus": torch.cuda.device_count(),
+                "devices": sorted({str(d) for d in getattr(model, "hf_device_map", {}).values()}),
+                "allocated_gib": [
+                    round(torch.cuda.memory_allocated(i) / 2**30, 2)
+                    for i in range(torch.cuda.device_count())
+                ],
+                "attn": model.config._attn_implementation,
+                "checkpointing": model.is_gradient_checkpointing,
+            }
+        ),
+        flush=True,
+    )
     targets = lora_targets(model)
     model = get_peft_model(
         model,
@@ -151,13 +170,33 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         logits for every position of a 10k-token conversation would take ~10 GB in fp32;
         ``logits_to_keep`` projects only the positions that predict an assistant token."""
 
+        step_log: list[dict[str, Any]] = []
+
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
             ids, labels = inputs["input_ids"], inputs["labels"]
-            targets = labels[0, 1:]
+            head = model.get_output_embeddings().weight.device  # the last GPU, when split
+            targets = labels[0, 1:].to(head)
             keep = (targets != IGNORE).nonzero(as_tuple=True)[0]  # position p predicts p + 1
+            started = time.monotonic()
+            for i in range(torch.cuda.device_count()):
+                torch.cuda.reset_peak_memory_stats(i)
             out = model(input_ids=ids, logits_to_keep=keep, use_cache=False)
             logits = out.logits.reshape(-1, out.logits.shape[-1])
             loss = torch.nn.functional.cross_entropy(logits.float(), targets[keep])
+            if model.training:
+                self.step_log.append(
+                    {
+                        "tokens": ids.shape[1],
+                        "trained": len(keep),
+                        "forward_s": round(time.monotonic() - started, 1),
+                        "peak_gib": [
+                            round(torch.cuda.max_memory_allocated(i) / 2**30, 2)
+                            for i in range(torch.cuda.device_count())
+                        ],
+                    }
+                )
+                if len(self.step_log) <= 3 or len(self.step_log) % 20 == 0:
+                    print(json.dumps(self.step_log[-1]), flush=True)
             return (loss, out) if return_outputs else loss
 
     args = TrainingArguments(
@@ -189,7 +228,9 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         eval_dataset=eval_set or None,
         data_collator=collate,
     )
+    started = time.monotonic()
     result = trainer.train()
+    train_s = time.monotonic() - started
     model.save_pretrained(out / "adapter")
     tokenizer.save_pretrained(out / "adapter")
     stats = {
@@ -199,6 +240,12 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         "dropped_over_max_len": {"train": dropped_train, "eval": dropped_eval},
         "trained_tokens": sum(sum(x != IGNORE for x in e["labels"]) for e in train_set),
         "train_loss": result.training_loss,
+        "train_minutes": round(train_s / 60, 1),
+        "seconds_per_conversation": round(train_s / max(1, len(train_set) * cfg.epochs), 1),
+        "peak_gib": [
+            round(torch.cuda.max_memory_allocated(i) / 2**30, 2)
+            for i in range(torch.cuda.device_count())
+        ],
         "log_history": trainer.state.log_history,
     }
     (out / "train_stats.json").write_text(json.dumps(stats, indent=2))
