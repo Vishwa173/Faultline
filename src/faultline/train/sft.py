@@ -156,7 +156,7 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         num_train_epochs=cfg.epochs,
         learning_rate=cfg.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=cfg.warmup_ratio,
+        warmup_steps=cfg.warmup_ratio,  # transformers 5: a float below 1 is a ratio of steps
         fp16=True,
         bf16=False,
         gradient_checkpointing=True,
@@ -168,7 +168,6 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         report_to=[],
         seed=cfg.seed,
         remove_unused_columns=False,
-        group_by_length=False,
     )
     trainer = Trainer(
         model=model,
