@@ -9,7 +9,7 @@ Supervised fine-tuning data for Faultline-4B: multi-turn tool-use conversations 
 | Conversations | 213 |
 | Scenario instances | 99 (31 templates × seeds 0–5) |
 | Tokens (Qwen3.5 tokenizer, rendered with tools) | 1.38M total; 6.4k median, 10.5k max |
-| Trained tokens (assistant turns only) | 438k (32%) |
+| Trained tokens (assistant turns only) | 436k (32%) |
 | Agent steps per conversation | median 7, max 15 |
 | Teacher | `qwen3.5:35b-a3b` (Apache-2.0) via Ollama 0.40.22, temperature 0.7, thinking off |
 | Prompt | `system_v3` (frozen) |
@@ -62,7 +62,7 @@ JSONL, one conversation per line:
 - `tools`: the tool schemas the agent saw.
 - `meta`: config, template, seed, trial, teacher model, prompt ID, instance digest, steps, tokens.
 
-For training, conversations are rendered with the Qwen3.5 chat template, thinking off. The loss covers only assistant turns, from after the empty think block through `<|im_end|>`. Tool output, the system prompt and the report are context, not targets.
+For training, conversations are rendered exactly as Ollama 0.40.22 renders them for Qwen3.5 (`faultline.train.render`), thinking off, with the empty think block before every assistant turn. The loss covers only assistant turns, from after the empty think block through `<|im_end|>`. Tool output, the system prompt and the report are context, not targets.
 
 ## Known limitations
 

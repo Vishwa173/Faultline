@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from faultline.train.render import render as render_ollama
 from faultline.train.sft_data import assistant_spans, label_mask
 
 IGNORE = -100
@@ -40,18 +41,21 @@ class SFTConfig:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-def render(tokenizer, record: dict[str, Any]) -> str:
-    """The conversation as the model sees it: thinking off, tools in the system turn."""
-    return tokenizer.apply_chat_template(
-        record["messages"], tools=record["tools"], tokenize=False, enable_thinking=False
-    )
+def render(record: dict[str, Any]) -> str:
+    """The conversation as the model sees it when served: Ollama's renderer, thinking off.
+
+    Not the Hugging Face chat template, which writes tool definitions, tool-call arguments and
+    past assistant turns differently from Ollama (see :mod:`faultline.train.render`); training
+    on it would teach the model a prompt format that serving never sends.
+    """
+    return render_ollama(record["messages"], record["tools"], think_before_assistant=True)
 
 
 def encode(tokenizer, record: dict[str, Any], max_len: int) -> dict[str, list[int]] | None:
     """Token ids and labels, with every token outside an assistant turn ignored. Returns None
     for a conversation longer than ``max_len``: it is dropped, not truncated, since cutting it
     would train on a run that never reaches its diagnosis."""
-    text = render(tokenizer, record)
+    text = render(record)
     enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
     ids = enc["input_ids"]
     if len(ids) > max_len:
