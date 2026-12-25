@@ -88,6 +88,61 @@ def lora_targets(model) -> list[str]:
     return sorted(names)
 
 
+def chunked_causal_attention(query, key, value, scale=None, chunk: int = 1024):
+    """Causal attention computed 'chunk' queries at a time, each chunk checkpointed.
+
+    On a T4 (no flash attention) with grouped-query heads of size 256, PyTorch's SDPA falls
+    back to its math kernel and builds the full L x L score matrix: 4.9 GB for one 9.7k-token
+    conversation, more than the card has. Here each chunk of queries attends only to the keys
+    it may see, and is recomputed in the backward pass, so memory is bounded by one chunk
+    whatever kernel SDPA picks. Shapes are (batch, heads, length, dim), heads already repeated.
+    """
+    import torch
+    import torch.nn.functional as F
+    from torch.utils.checkpoint import checkpoint
+
+    length = query.shape[2]
+    outs = []
+    for start in range(0, length, chunk):
+        end = min(length, start + chunk)
+        # Row r of this chunk is query start + r: it sees keys 0 .. start + r.
+        mask = torch.ones(end - start, end, dtype=torch.bool, device=query.device).tril(start)
+        outs.append(
+            checkpoint(
+                F.scaled_dot_product_attention,
+                query[:, :, start:end],
+                key[:, :, :end],
+                value[:, :, :end],
+                mask,
+                scale=scale,
+                use_reentrant=False,
+            )
+        )
+    return torch.cat(outs, dim=2)
+
+
+def register_chunked_attention() -> str:
+    """Register :func:`chunked_causal_attention` with transformers; returns its name. Calls
+    with a mask (padding) or a single query (generation) use the standard SDPA path."""
+    from transformers import AttentionInterface
+    from transformers.integrations.sdpa_attention import repeat_kv, sdpa_attention_forward
+
+    def forward(module, query, key, value, attention_mask, dropout=0.0, scaling=None, **kwargs):
+        if attention_mask is not None or query.shape[2] == 1 or dropout:
+            return sdpa_attention_forward(
+                module, query, key, value, attention_mask, dropout=dropout, scaling=scaling,
+                **kwargs,
+            )  # fmt: skip
+        n_rep = query.shape[1] // key.shape[1]
+        out = chunked_causal_attention(
+            query, repeat_kv(key, n_rep), repeat_kv(value, n_rep), scale=scaling
+        )
+        return out.transpose(1, 2).contiguous(), None
+
+    AttentionInterface.register("chunked_sdpa", forward)
+    return "chunked_sdpa"
+
+
 def train(cfg: SFTConfig) -> dict[str, Any]:
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
@@ -121,6 +176,7 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
             bnb_4bit_use_double_quant=True,
         ),
         dtype=torch.float16,
+        attn_implementation=register_chunked_attention(),
         # Layers split evenly across every visible GPU (Kaggle gives two T4s): one T4 ran out
         # of memory on a 5.5k-token conversation. "auto" would put the whole 4-bit model on
         # GPU 0 because it fits there, leaving no room for activations.
