@@ -5,8 +5,9 @@ data attached as a private dataset. The kernel:
 
 1. clones the repository at the pushed commit and installs the training libraries;
 2. trains a QLoRA adapter (``faultline.train.sft``), the model split across both GPUs;
-3. merges it into fp16 weights and builds a Q4_K_M Ollama model with the base model's renderer,
-   parser and sampling parameters, so base and SFT are measured under identical serving;
+3. merges it into fp16 weights, quantizes it to Q4_K_M with llama.cpp and imports it into
+   Ollama with the base model's renderer, parser and sampling parameters, so base and SFT
+   are measured under identical serving;
 4. optionally runs dev configs through the laptop's Gym server, as the bench kernel does.
 
 ``smoke`` trains a few steps on a few conversations and still runs every later stage: it checks
@@ -59,24 +60,43 @@ def stage(name: str, summary: dict, started: float) -> None:
     print(f"== {name}: {summary['minutes'][name]} min", flush=True)
 
 
-def build_ollama_model(merged: Path, name: str) -> str:
-    """Import the merged weights into Ollama at Q4_K_M. Ollama's own safetensors import is tried
-    first; if it does not know the architecture, llama.cpp's converter makes an f16 GGUF and
-    Ollama quantizes that."""
-    (WORK / "Modelfile").write_text(f"FROM {merged}\n{MODELFILE_TAIL}")
-    if sh(f"ollama create {name} -q q4_K_M -f {WORK / 'Modelfile'}", check=False) == 0:
-        return "ollama-import"
-    sh(f"git clone --quiet --depth 1 https://github.com/ggml-org/llama.cpp {WORK / 'llama.cpp'}")
+def build_ollama_model(merged: Path, name: str) -> dict:
+    """Quantize the merged weights to Q4_K_M with llama.cpp and import the GGUF into Ollama.
+
+    The base model is served as Q4_K_M; Ollama 0.40 can only quantize safetensors to its newer
+    formats (int4, int8, ...) and cannot quantize a GGUF, so llama.cpp's converter and
+    ``llama-quantize`` (built for the CPU, one target) produce the same format the base uses.
+    Returns per-tensor type counts, to compare with the base model's (`ollama show --verbose`).
+    """
+    llama = WORK / "llama.cpp"
+    sh(f"git clone --quiet --depth 1 https://github.com/ggml-org/llama.cpp {llama}")
     sh("pip install --quiet sentencepiece protobuf")
-    gguf = WORK / "sft-f16.gguf"
+    f16, q4 = WORK / "sft-f16.gguf", WORK / f"{name}-Q4_K_M.gguf"
     sh(
-        f"PYTHONPATH={WORK / 'llama.cpp' / 'gguf-py'} python "
-        f"{WORK / 'llama.cpp' / 'convert_hf_to_gguf.py'} {merged} --outtype f16 --outfile {gguf}"
+        f"PYTHONPATH={llama / 'gguf-py'} python {llama / 'convert_hf_to_gguf.py'} {merged} "
+        f"--outtype f16 --outfile {f16}"
     )
-    (WORK / "Modelfile").write_text(f"FROM {gguf}\n{MODELFILE_TAIL}")
-    sh(f"ollama create {name} -q q4_K_M -f {WORK / 'Modelfile'}")
-    gguf.unlink()
-    return "llama.cpp-convert"
+    sh(
+        f"cmake -S {llama} -B {llama / 'build'} -DGGML_CUDA=OFF -DLLAMA_CURL=OFF "
+        "-DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF > /dev/null"
+    )
+    sh(f"cmake --build {llama / 'build'} --target llama-quantize -j 4 > /dev/null")
+    sh(f"{llama / 'build' / 'bin' / 'llama-quantize'} {f16} {q4} Q4_K_M > /dev/null")
+    f16.unlink()
+    types = subprocess.run(
+        [
+            "python", "-c",
+            "import sys, json, collections; sys.path.insert(0, sys.argv[2]); "
+            "from gguf import GGUFReader; r = GGUFReader(sys.argv[1]); "
+            "print(json.dumps(collections.Counter(t.tensor_type.name for t in r.tensors)))",
+            str(q4), str(llama / "gguf-py"),
+        ],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    print("tensor types:", types, flush=True)
+    (WORK / "Modelfile").write_text(f"FROM {q4}\n{MODELFILE_TAIL}")
+    sh(f"ollama create {name} -f {WORK / 'Modelfile'}")
+    return {"gguf": q4.name, "tensor_types": json.loads(types)}
 
 
 def find_data(name: str, seconds: float = 600) -> Path:
@@ -183,7 +203,7 @@ def main() -> None:
     server.terminate()
     log.close()
     shutil.rmtree(REPO, ignore_errors=True)
-    shutil.rmtree(WORK / "llama.cpp", ignore_errors=True)
+    shutil.rmtree(WORK / "llama.cpp", ignore_errors=True)  # the Q4_K_M GGUF stays as output
     for ckpt in (WORK / "sft").glob("checkpoint-*"):
         shutil.rmtree(ckpt, ignore_errors=True)  # the final adapter is kept, not the checkpoints
     stage("total", summary, t0)
