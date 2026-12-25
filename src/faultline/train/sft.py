@@ -230,15 +230,19 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
 
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
             ids, labels = inputs["input_ids"], inputs["labels"]
-            head = model.get_output_embeddings().weight.device  # the last GPU, when split
-            targets = labels[0, 1:].to(head)
-            keep = (targets != IGNORE).nonzero(as_tuple=True)[0]  # position p predicts p + 1
+            targets = labels[0, 1:]
+            # Position p predicts token p + 1. The indices live on the CPU, which PyTorch accepts
+            # for a tensor on any device: with the model split, the final hidden states and the
+            # head can sit on different GPUs from the inputs.
+            keep = (targets != IGNORE).nonzero(as_tuple=True)[0].cpu()
             started = time.monotonic()
             for i in range(torch.cuda.device_count()):
                 torch.cuda.reset_peak_memory_stats(i)
             out = model(input_ids=ids, logits_to_keep=keep, use_cache=False)
             logits = out.logits.reshape(-1, out.logits.shape[-1])
-            loss = torch.nn.functional.cross_entropy(logits.float(), targets[keep])
+            loss = torch.nn.functional.cross_entropy(
+                logits.float(), targets.cpu()[keep].to(logits.device)
+            )
             if model.training:
                 self.step_log.append(
                     {
