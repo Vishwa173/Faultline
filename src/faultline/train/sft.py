@@ -137,16 +137,28 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
     )
 
     def collate(batch):
-        width = max(len(b["input_ids"]) for b in batch)
-        pad = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
-        ids = [b["input_ids"] + [pad] * (width - len(b["input_ids"])) for b in batch]
-        labels = [b["labels"] + [IGNORE] * (width - len(b["labels"])) for b in batch]
-        attn = [[1] * len(b["input_ids"]) + [0] * (width - len(b["input_ids"])) for b in batch]
+        # One conversation per step, so there is no padding and no attention mask: without a
+        # mask, SDPA can take its memory-efficient causal kernel instead of materialising an
+        # L x L mask (a 10k-token conversation makes that hundreds of MB per layer).
+        assert len(batch) == 1, "the trainer packs one conversation per micro-batch"
         return {
-            "input_ids": torch.tensor(ids),
-            "labels": torch.tensor(labels),
-            "attention_mask": torch.tensor(attn),
+            "input_ids": torch.tensor([batch[0]["input_ids"]]),
+            "labels": torch.tensor([batch[0]["labels"]]),
         }
+
+    class AssistantLossTrainer(Trainer):
+        """Next-token loss computed only where it counts. The vocabulary has ~248k entries, so
+        logits for every position of a 10k-token conversation would take ~10 GB in fp32;
+        ``logits_to_keep`` projects only the positions that predict an assistant token."""
+
+        def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            ids, labels = inputs["input_ids"], inputs["labels"]
+            targets = labels[0, 1:]
+            keep = (targets != IGNORE).nonzero(as_tuple=True)[0]  # position p predicts p + 1
+            out = model(input_ids=ids, logits_to_keep=keep, use_cache=False)
+            logits = out.logits.reshape(-1, out.logits.shape[-1])
+            loss = torch.nn.functional.cross_entropy(logits.float(), targets[keep])
+            return (loss, out) if return_outputs else loss
 
     args = TrainingArguments(
         output_dir=str(out),
@@ -168,8 +180,9 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         report_to=[],
         seed=cfg.seed,
         remove_unused_columns=False,
+        prediction_loss_only=True,
     )
-    trainer = Trainer(
+    trainer = AssistantLossTrainer(
         model=model,
         args=args,
         train_dataset=train_set,
