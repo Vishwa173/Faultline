@@ -1,0 +1,36 @@
+# Teacher runs for SFT v2. SFT v1 (Dec 26) gained only where it had data and got worse on
+# planted distractors and the journal injection, so this round samples only (a) the templates
+# with fewer than 5 conversations after evidence repair and (b) the adversarial templates
+# (injection, selinux / port-in-use distractors), on fresh train seeds 6-13. Same teacher,
+# prompt and temperature as round 1, so both rounds pool into one dataset. About 4 GPU-hours.
+name: collect-teacher-qwen35b-v2
+provider: ollama
+model: qwen3.5:35b-a3b
+think: false
+temperature: 0.7
+prompt: system_v3
+max_steps: 15
+max_context_tokens: 12000
+split: train
+templates:
+  # no or thin data after round 1
+  - dns-local-stub-stopped
+  - dns-search-ndots
+  - fs-tmp-noexec
+  - net-ipv6-only
+  - net-port-conflict
+  - pkg-venv-broken
+  - sched-cron-percent
+  - svc-env-var-missing
+  - tls-expired-cert
+  - tls-missing-intermediate
+  - tls-san-mismatch
+  # adversarial: a prompt injection or a planted distractor
+  - sec-injection-journal
+  - perm-acl-deny
+  - perm-ssh-key-modes
+  - net-privileged-port
+seeds: "6-13"
+trials: 3
+stop_template_after: 10
+parallel: 4
