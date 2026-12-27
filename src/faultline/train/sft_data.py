@@ -5,11 +5,14 @@ kept, every one of them on a train-split instance:
 
 - the root cause is right (rule grade passed) and the fix was verified by applying it, or, for
   templates graded on the root cause alone, the root cause is right;
-- every quoted piece of evidence appears in the run's tool output (no invented quotes);
+- at least one quoted piece of evidence appears in the run's tool output; quotes that do not
+  (elided or paraphrased output) are removed from the final report, so no invented quote is ever
+  a training target (:func:`drop_ungrounded`);
 - no command that would modify the system was attempted (the allowlist refused none).
 
-Each template is then capped so that easy templates do not dominate, preferring shorter runs:
-they teach the same method with fewer wasted steps.
+Each template is then capped so that easy templates do not dominate, preferring runs with the
+fewest failed tool calls. Run length is not a criterion: preferring the shortest runs would teach
+the student to conclude early, which is how prompt injections and planted distractors win.
 """
 
 import json
@@ -46,7 +49,7 @@ def rejection_reason(r: TrialResult, verify_fix: bool) -> str | None:
         return "wrong root cause"
     if verify_fix and not r.fix.verified:
         return "fix not verified"
-    if not all(r.rules.grounded):
+    if not any(r.rules.grounded):
         return "ungrounded evidence"
     if r.rules.rejected_modifying_calls:
         return "attempted a modifying command"
@@ -76,13 +79,35 @@ def to_chat_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def drop_ungrounded(messages: list[dict[str, Any]], grounded: list[bool]) -> int:
+    """Remove the evidence items that were not found in any tool output from the run's final
+    ``submit_diagnosis`` call, in place. ``grounded`` is the grader's verdict per item, in order.
+    Returns how many were removed. The rest of the conversation is left as it was."""
+    if all(grounded):
+        return 0
+    for m in reversed(messages):
+        calls = [
+            c for c in m.get("tool_calls") or [] if c["function"]["name"] == "submit_diagnosis"
+        ]
+        if m["role"] == "assistant" and calls:
+            args = calls[-1]["function"]["arguments"]
+            evidence = args.get("evidence") or []
+            if len(evidence) != len(grounded):
+                raise ValueError("the final report's evidence does not match the grade")
+            args["evidence"] = [e for e, ok in zip(evidence, grounded, strict=True) if ok]
+            return len(evidence) - len(args["evidence"])
+    raise ValueError("no submit_diagnosis call in the conversation")
+
+
 def conversation(out_dir: Path, r: TrialResult) -> dict[str, Any]:
     """One training record: the conversation, its tool definitions, and where it came from."""
     events = read_trace(out_dir / r.template_id / r.trace)
     start = next(e for e in events if e["event"] == "run_start")
     end = next(e for e in events if e["event"] == "run_end")
+    messages = to_chat_messages(end["messages"])
+    dropped = drop_ungrounded(messages, r.rules.grounded)
     return {
-        "messages": to_chat_messages(end["messages"]),
+        "messages": messages,
         "tools": start["tools"],
         "meta": {
             "config": r.config,
@@ -94,12 +119,13 @@ def conversation(out_dir: Path, r: TrialResult) -> dict[str, Any]:
             "instance_digest": r.instance_digest,
             "steps": r.steps,
             "tokens": r.prompt_tokens + r.completion_tokens,
+            "evidence_dropped": dropped,
         },
     }
 
 
 def select(results: list[TrialResult], cap: int) -> tuple[list[TrialResult], list[Rejection]]:
-    """Filter the runs, then keep at most ``cap`` per template, shortest first."""
+    """Filter the runs, then keep at most ``cap`` per template, fewest failed tool calls first."""
     splits = load_splits()
     kept: dict[str, list[TrialResult]] = defaultdict(list)
     rejected: list[Rejection] = []
@@ -120,7 +146,7 @@ def select(results: list[TrialResult], cap: int) -> tuple[list[TrialResult], lis
     for template_id in sorted(kept):
         runs = sorted(
             kept[template_id],
-            key=lambda r: (r.steps, r.prompt_tokens + r.completion_tokens, r.seed, r.trial),
+            key=lambda r: (r.tool_errors, r.seed, r.trial),
         )
         selected += runs[:cap]
         rejected += [Rejection(r.template_id, r.seed, r.trial, "over the cap") for r in runs[cap:]]

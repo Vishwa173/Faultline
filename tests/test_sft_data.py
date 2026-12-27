@@ -74,10 +74,33 @@ def test_invented_evidence_is_rejected(tmp_path):
     assert sft_data.build(tmp_path, tmp_path / "a.jsonl")["rejected"] == {"ungrounded evidence": 4}
 
 
-def test_the_cap_keeps_the_shortest_runs(tmp_path):
+def test_the_cap_keeps_the_runs_with_fewest_tool_errors(tmp_path):
     runs(tmp_path)
     stats = sft_data.build(tmp_path, tmp_path / "sft.jsonl", cap=1)
     assert stats["selected"] == 2 and stats["rejected"] == {"over the cap": 2}
+
+
+def test_ungrounded_quotes_are_dropped_from_the_final_report():
+    def submit(evidence):
+        args = {"root_cause": "x", "evidence": evidence}
+        return {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"type": "function", "function": {"name": "submit_diagnosis", "arguments": args}}
+            ],
+        }
+
+    early = submit([{"quote": "a"}])  # an earlier, rejected submission is left alone
+    messages = [
+        early,
+        {"role": "tool", "content": "error"},
+        submit([{"quote": "a"}, {"quote": "b"}]),
+    ]
+    assert sft_data.drop_ungrounded(messages, [True, False]) == 1
+    assert messages[-1]["tool_calls"][0]["function"]["arguments"]["evidence"] == [{"quote": "a"}]
+    assert early["tool_calls"][0]["function"]["arguments"]["evidence"] == [{"quote": "a"}]
+    assert sft_data.drop_ungrounded(messages, [True]) == 0
 
 
 def test_assistant_spans_skip_the_empty_think_block_and_keep_the_end_marker():
