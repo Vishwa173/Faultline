@@ -37,6 +37,7 @@ class SFTConfig:
     grad_accum: int = 16  # conversations per optimizer step
     warmup_ratio: float = 0.03
     eval_fraction: float = 0.05  # held-out conversations, by template-seed, for the eval loss
+    load_best: bool = False  # keep the epoch with the lowest eval loss, not the last one
     seed: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -298,7 +299,10 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
         logging_steps=1,
         eval_strategy="epoch" if eval_set else "no",
         save_strategy="epoch",
-        save_total_limit=2,
+        save_total_limit=2,  # the best checkpoint is always kept when load_best is set
+        load_best_model_at_end=cfg.load_best and bool(eval_set),
+        metric_for_best_model="eval_loss",
+        greater_is_better=False,
         report_to=[],
         seed=cfg.seed,
         remove_unused_columns=False,
@@ -329,6 +333,7 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
             round(torch.cuda.max_memory_allocated(i) / 2**30, 2)
             for i in range(torch.cuda.device_count())
         ],
+        "best_checkpoint": trainer.state.best_model_checkpoint,
         "log_history": trainer.state.log_history,
     }
     (out / "train_stats.json").write_text(json.dumps(stats, indent=2))
