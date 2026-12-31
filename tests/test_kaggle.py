@@ -67,6 +67,21 @@ def test_rl_kernel_finds_the_sft_adapter_in_the_training_output(tmp_path):
     assert ns["find_adapter"](seconds=0) == adapter
 
 
+def test_rl_kernel_resumes_from_the_earlier_rl_adapter_not_the_sft_one(tmp_path):
+    ns = load(NOTEBOOKS / "kaggle_rl.py")
+    sft = tmp_path / "input" / "faultline-train" / "sft" / "adapter"
+    rl = tmp_path / "input" / "faultline-rl" / "grpo" / "adapter"
+    for d in (sft, rl):
+        d.mkdir(parents=True)
+        (d / "adapter_config.json").write_text("{}")
+    (rl.parent / "steps.jsonl").write_text('{"step": 9}\n{"step": 10}\n')
+    real_path = ns["Path"]
+    ns["Path"] = lambda p: real_path(str(p).replace("/kaggle/input", str(tmp_path / "input")))
+    assert ns["find_adapter"]("sft", seconds=0) == sft
+    assert ns["find_adapter"]("grpo", seconds=0) == rl
+    assert ns["last_step"](rl) == 10
+
+
 class FakeProc:
     def __init__(self, cmd, env, **_kw):
         self.cmd, self.env = cmd, env

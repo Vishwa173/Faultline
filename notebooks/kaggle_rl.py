@@ -44,19 +44,26 @@ def stage(name: str, summary: dict, started: float) -> None:
     print(f"== {name}: {summary['minutes'][name]} min", flush=True)
 
 
-def find_adapter(seconds: float = 600) -> Path:
-    """The SFT adapter in the attached training kernel's output (``sft/adapter``)."""
+def find_adapter(under: str = "sft", seconds: float = 600) -> Path:
+    """An adapter in an attached kernel's output: ``sft/adapter`` (the SFT training kernel) or
+    ``grpo/adapter`` (an earlier RL kernel, to resume from)."""
     deadline = time.monotonic() + seconds
     while True:
         found = [p.parent for p in Path("/kaggle/input").rglob("adapter_config.json")
-                 if p.parent.name == "adapter"]  # fmt: skip
+                 if p.parent.name == "adapter" and p.parent.parent.name == under]  # fmt: skip
         if found:
-            print(f"SFT adapter: {found[0]}", flush=True)
+            print(f"{under} adapter: {found[0]}", flush=True)
             return found[0]
         if time.monotonic() > deadline:
             sh("find /kaggle/input -maxdepth 5 | head -50", check=False)
-            raise FileNotFoundError("no sft/adapter under /kaggle/input")
+            raise FileNotFoundError(f"no {under}/adapter under /kaggle/input")
         time.sleep(15)
+
+
+def last_step(adapter: Path) -> int:
+    """The last step of the run that saved ``adapter`` (its ``steps.jsonl`` sits beside it)."""
+    lines = (adapter.parent / "steps.jsonl").read_text().splitlines()
+    return json.loads(lines[-1])["step"]
 
 
 def gguf_q4(merged: Path, dest: Path) -> None:
@@ -139,14 +146,14 @@ def main() -> None:
     stage("setup", summary, t0)
 
     from faultline.backends.llamacpp import LlamaCppBackend
-    from faultline.bench.harness import load_config
+    from faultline.bench.harness import instances, load_config
     from faultline.gym.client import GymClient, run_remote_trial
     from faultline.train import grpo
     from faultline.train.sft import merge
 
     t = time.monotonic()
     merged = SCRATCH / "merged"
-    merge(PARAMS["base_model"], str(find_adapter()), str(merged))
+    merge(PARAMS["base_model"], str(find_adapter("sft")), str(merged))
     stage("merge sft", summary, t)
 
     t = time.monotonic()
@@ -165,6 +172,11 @@ def main() -> None:
     cfg_args = {"merged": str(merged), "out_dir": str(WORK / "grpo"), **PARAMS["grpo"]}
     if PARAMS["plumbing"]:
         cfg_args |= {"steps": 2, "prompts_per_step": 2, "save_every": 1}
+    if PARAMS.get("resume"):
+        earlier = find_adapter("grpo")
+        start = SCRATCH / "resume-adapter"  # /kaggle/input is read-only
+        shutil.copytree(earlier, start)
+        cfg_args |= {"init_adapter": str(start), "first_step": last_step(earlier) + 1}
     cfg = grpo.GRPOConfig(**cfg_args)
     summary["grpo"] = cfg_args
 
@@ -186,8 +198,14 @@ def main() -> None:
     def run_trial(ref):
         return run_remote_trial(client, bench, ref, traces, backend)
 
+    # Instances an earlier run (plumbing, pilot) already has results for: the Gym refuses them.
+    plan = client.plan(bench, health["git_commit"])  # its own short form, checked above
+    used = grpo.used_instances(plan, bench.trials, instances(bench))
+    print(f"instances already used: {len(used)}", flush=True)
+    summary["instances_used_before"] = len(used)
+
     rollout = grpo.remote_rollouts(run_trial, traces, bench.parallel)
-    history = grpo.train(cfg, bench, rollout, policy, server.serve)
+    history = grpo.train(cfg, bench, rollout, policy, server.serve, used=used)
     server.stop()
     summary["steps"] = [{k: h[k] for k in ("step", "reward", "verified_fix", "root_cause")
                          if k in h} for h in history]  # fmt: skip

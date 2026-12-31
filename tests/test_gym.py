@@ -191,3 +191,15 @@ def test_idle_episodes_are_reaped(tmp_path):
         assert sandboxes.closed == 1
         with pytest.raises(GymError, match="404"):
             client.request("GET", f"/episodes/{status.episode_id}")
+
+
+def test_a_truncated_reply_is_retried_then_reported(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr("faultline.gym.client.time.sleep", lambda _s: None)
+    replies = iter([httpx.Response(200, content=b""), httpx.Response(200, json={"ok": 1})])
+    client = GymClient("http://gym", TOKEN, transport=httpx.MockTransport(lambda _r: next(replies)))
+    assert client.request("GET", "/health") == {"ok": 1}
+    empty = httpx.MockTransport(lambda _r: httpx.Response(200, content=b""))
+    with pytest.raises(GymError, match="unreadable reply"):
+        GymClient("http://gym", TOKEN, retries=1, transport=empty).request("GET", "/health")

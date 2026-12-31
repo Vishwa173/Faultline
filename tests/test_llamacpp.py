@@ -137,3 +137,10 @@ def test_client_errors_are_not_retried():
     b = LlamaCppBackend("p", transport=httpx.MockTransport(lambda _r: httpx.Response(400)))
     with pytest.raises(httpx.HTTPStatusError):
         b.complete([{"role": "user", "content": "u"}])
+
+
+def test_a_truncated_reply_is_retried(monkeypatch):
+    monkeypatch.setattr("faultline.backends.llamacpp.time.sleep", lambda _s: None)
+    replies = iter([httpx.Response(200, content=b""), httpx.Response(200, json={"content": "ok"})])
+    b = LlamaCppBackend("p", transport=httpx.MockTransport(lambda _r: next(replies)))
+    assert b.complete([{"role": "user", "content": "u"}]).content == "ok"

@@ -124,7 +124,7 @@ class LlamaCppBackend:
                     return resp.json()
                 if resp.status_code < 500 or attempt == self.retries:
                     resp.raise_for_status()
-            except httpx.TransportError:
+            except (httpx.TransportError, json.JSONDecodeError):  # a truncated body: retry
                 if attempt == self.retries:
                     raise
             time.sleep(delay)

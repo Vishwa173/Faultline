@@ -13,7 +13,7 @@ from test_reward import trial
 from faultline.agent import AgentConfig, run_agent
 from faultline.backends.llamacpp import LlamaCppBackend
 from faultline.bench.harness import BenchConfig
-from faultline.gym.protocol import TrialRef
+from faultline.gym.protocol import PlanResponse, TrialRef
 from faultline.tools import default_tools
 from faultline.tracing import Tracer
 from faultline.train import grpo
@@ -125,3 +125,38 @@ def test_a_step_with_nothing_to_learn_does_not_update(tmp_path):
     history = grpo.train(cfg, BENCH, flat, policy, lambda _a: None, log=lambda _m: None)
     assert policy.batches == [] and history[0]["update"] == {"updated": False, "conversations": 0}
     assert not (tmp_path / "adapter").exists()
+
+
+def test_used_instances_are_those_with_any_finished_trial():
+    found = [type("I", (), {"template_id": t, "seed": s}) for t in TEMPLATES for s in (100, 101)]
+    pending = [
+        TrialRef(template_id="perm-acl-deny", seed=100, trial=0),
+        TrialRef(template_id="perm-acl-deny", seed=100, trial=1),  # untouched
+        TrialRef(template_id="perm-acl-deny", seed=101, trial=1),  # trial 0 already ran
+        TrialRef(template_id="svc-execstart-typo", seed=100, trial=0),
+        TrialRef(template_id="svc-execstart-typo", seed=100, trial=1),
+    ]
+    plan = PlanResponse(trials=pending, done=3)
+    used = grpo.used_instances(plan, trials=2, found=found)
+    assert used == {("perm-acl-deny", 101), ("svc-execstart-typo", 101)}
+
+
+def test_a_resumed_run_serves_its_adapter_numbers_on_and_skips_used(tmp_path):
+    served, seen = [], []
+
+    def fake_rollouts(refs):
+        seen.extend((r.template_id, r.seed) for r in refs)
+        return [rollout(r.template_id, r.seed, r.trial, verified=r.trial == 0) for r in refs]
+
+    start = tmp_path / "pilot-adapter"
+    cfg = grpo.GRPOConfig(
+        out_dir=str(tmp_path / "out"), steps=2, prompts_per_step=2, save_every=100,
+        init_adapter=str(start), first_step=11,
+    )  # fmt: skip
+    used = {(t, s) for t in TEMPLATES for s in (100, 101)}
+    history = grpo.train(cfg, BENCH, fake_rollouts, FakePolicy(), served.append,
+                         log=lambda _m: None, used=used)  # fmt: skip
+    assert served[0] == start
+    assert [h["step"] for h in history] == [11, 12]
+    assert not used & set(seen) and len(set(seen)) == 4
+    assert {p.name for p in (tmp_path / "out").glob("adapter-step*")} == {"adapter-step12"}

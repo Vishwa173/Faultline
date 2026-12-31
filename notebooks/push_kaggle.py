@@ -17,7 +17,8 @@ kernel fine-tunes, builds the Ollama model, and runs the given configs (if any) 
 With ``--gguf KERNEL`` a bench kernel instead serves the model that a finished training kernel
 left as output (``--model-name``), so evaluation can run in a session of its own.
 With ``--rl`` the kernel runs GRPO on the SFT adapter of ``--sft-kernel``'s output, its
-rollouts going through the Gym server, and leaves the RL model as a Q4_K_M GGUF.
+rollouts going through the Gym server, and leaves the RL model as a Q4_K_M GGUF. ``--resume
+KERNEL --slug NEW`` continues an earlier RL kernel's adapter, numbering steps on from its last.
 
 The kernel runs the commit at HEAD, which must be clean and pushed (the kernel clones it). The
 Gym token is written into the private kernel's source, because the Kaggle API cannot attach
@@ -101,7 +102,15 @@ def main() -> None:
         default="faultline-train",
         help="with --rl: the training kernel whose SFT adapter is the RL base",
     )
+    parser.add_argument(
+        "--resume",
+        help="with --rl: an earlier RL kernel whose grpo/adapter this run trains further",
+    )
     args = parser.parse_args()
+    if args.resume and (not args.rl or args.plumbing):
+        sys.exit("--resume goes with --rl, and not with --plumbing")
+    if args.resume and not args.slug:
+        sys.exit("--resume needs its own --slug: a kernel cannot attach its own output")
     if args.rl and (args.train or args.gguf or args.configs):
         sys.exit("--rl runs on its own: no configs, --train or --gguf")
     default_slug = "faultline-rl" if args.rl else "faultline-bench"
@@ -152,10 +161,13 @@ def main() -> None:
         }
     if args.rl:
         kernels = [args.sft_kernel if "/" in args.sft_kernel else f"{user}/{args.sft_kernel}"]
+        if args.resume:
+            kernels.append(args.resume if "/" in args.resume else f"{user}/{args.resume}")
         params |= {
             "bench": str(args.rl.resolve().relative_to(ROOT)),
             "grpo": json.loads(args.grpo),
             "plumbing": args.plumbing,
+            "resume": bool(args.resume),
             "base_model": "Qwen/Qwen3.5-4B",
             "model_name": yaml.safe_load(args.rl.read_text())["model"],
         }

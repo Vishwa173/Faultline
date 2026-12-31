@@ -38,7 +38,7 @@ from typing import Any
 
 from faultline.bench.gen import generate
 from faultline.bench.harness import BenchConfig, TrialResult, instances
-from faultline.gym.protocol import TrialRef
+from faultline.gym.protocol import PlanResponse, TrialRef
 from faultline.tracing import read_trace
 from faultline.train.reward import Reward, reward
 from faultline.train.sft_data import to_chat_messages
@@ -64,6 +64,8 @@ class GRPOConfig:
     max_len: int = 12288
     save_every: int = 5
     seed: int = 0
+    init_adapter: str | None = None  # resume: train this RL adapter further, not a fresh one
+    first_step: int = 1  # resume: the number of the first step, after the earlier run's last
 
 
 @dataclass
@@ -104,6 +106,18 @@ def sample_prompts(
         if not progress:
             raise ValueError("every instance of the RL config has been used")
     return picked
+
+
+def used_instances(plan: PlanResponse, trials: int, found: list) -> set[tuple[str, int]]:
+    """Instances the Gym already holds a result for, from its plan of unfinished trials: an
+    instance is free only while all of its ``trials`` runs are unfinished (the Gym refuses to
+    run a trial twice, so an earlier run's instances must not be sampled again)."""
+    pending: dict[tuple[str, int], int] = {}
+    for ref in plan.trials:
+        key = (ref.template_id, ref.seed)
+        pending[key] = pending.get(key, 0) + 1
+    keys = {(i.template_id, i.seed) for i in found}
+    return {k for k in keys if pending.get(k, 0) < trials}
 
 
 def record_from_trace(trace: Path) -> dict[str, Any]:
@@ -159,7 +173,8 @@ def step_stats(rollouts: list[Rollout]) -> dict[str, Any]:
 
 
 class Policy:
-    """The trainable policy: the RL base in 4-bit NF4 with a fresh LoRA. Needs a GPU."""
+    """The trainable policy: the RL base in 4-bit NF4 with a fresh LoRA, or an earlier run's
+    (``init_adapter``). Needs a GPU."""
 
     def __init__(self, cfg: GRPOConfig):
         import torch
@@ -187,18 +202,24 @@ class Policy:
             use_gradient_checkpointing=True,
             gradient_checkpointing_kwargs={"use_reentrant": False},
         )
-        self.model = get_peft_model(
-            model,
-            LoraConfig(
-                r=cfg.lora_r,
-                lora_alpha=cfg.lora_alpha,
-                # No dropout: it would make the policy scored differ from the one sampled.
-                lora_dropout=0.0,
-                target_modules=cfg.lora_targets,
-                exclude_modules=r".*(visual|vision).*",
-                task_type="CAUSAL_LM",
-            ),
-        )
+        if cfg.init_adapter:
+            from peft import PeftModel
+
+            # Adam's moments start again from zero: they were not saved with the adapter.
+            self.model = PeftModel.from_pretrained(model, cfg.init_adapter, is_trainable=True)
+        else:
+            self.model = get_peft_model(
+                model,
+                LoraConfig(
+                    r=cfg.lora_r,
+                    lora_alpha=cfg.lora_alpha,
+                    # No dropout: it would make the policy scored differ from the one sampled.
+                    lora_dropout=0.0,
+                    target_modules=cfg.lora_targets,
+                    exclude_modules=r".*(visual|vision).*",
+                    task_type="CAUSAL_LM",
+                ),
+            )
         params = [p for p in self.model.parameters() if p.requires_grad]
         self.params = params
         self.optimizer = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=0.0)
@@ -288,20 +309,23 @@ def train(
     policy: Any,
     serve: Callable[[Path | None], None],
     log: Callable[[str], None] = print,
+    used: set[tuple[str, int]] | None = None,
 ) -> list[dict[str, Any]]:
     """Run ``cfg.steps`` GRPO steps. ``serve(adapter)`` makes the rollout server sample from the
-    base plus that adapter (None: the base alone, i.e. SFT v2). Returns one record per step,
-    also appended to ``out_dir/steps.jsonl``."""
+    base plus that adapter (None: the base alone, i.e. SFT v2). ``used`` holds instances not to
+    sample (see :func:`used_instances`). Returns one record per step, also appended to
+    ``out_dir/steps.jsonl``."""
     out = Path(cfg.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     found = instances(bench)
     templates = sorted({i.template_id for i in found})
     seeds = sorted({i.seed for i in found})
     rng = random.Random(cfg.seed)
-    used: set[tuple[str, int]] = set()
+    used = set(used or ())
     history = []
-    adapter: Path | None = None
-    for step in range(1, cfg.steps + 1):
+    adapter = Path(cfg.init_adapter) if cfg.init_adapter else None
+    last = cfg.first_step + cfg.steps - 1
+    for step in range(cfg.first_step, last + 1):
         t0 = time.monotonic()
         serve(adapter)
         prompts = sample_prompts(templates, seeds, cfg.prompts_per_step, rng, used)
@@ -314,7 +338,7 @@ def train(
         if update.get("updated"):
             adapter = out / "adapter"
             policy.save(adapter)
-            if step % cfg.save_every == 0 or step == cfg.steps:
+            if step % cfg.save_every == 0 or step == last:
                 shutil.copytree(adapter, out / f"adapter-step{step}", dirs_exist_ok=True)
         rec = {
             "step": step,

@@ -78,8 +78,12 @@ class GymClient:
                     raise GymError(f"{method} {path}: {e}") from None
             else:
                 if resp.status_code == 200:
-                    return resp.json()
-                if resp.status_code not in _RETRY_STATUS or attempt == self.retries:
+                    try:
+                        return resp.json()
+                    except ValueError:  # a truncated body (seen through the tunnel): retry
+                        if attempt == self.retries:
+                            raise GymError(f"{method} {path}: unreadable reply") from None
+                elif resp.status_code not in _RETRY_STATUS or attempt == self.retries:
                     try:
                         detail = resp.json().get("error", resp.text)
                     except ValueError:
