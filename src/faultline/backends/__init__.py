@@ -44,6 +44,10 @@ class ModelResponse:
     reasoning: str | None = None
     """Hidden reasoning ("thinking"), if the model produced any. Recorded in traces but not
     sent back to the model."""
+    raw: str | None = None
+    """The reply exactly as generated, for backends that complete raw prompts. The agent keeps
+    it on the assistant message, so the next prompt and the RL step use the model's own text
+    rather than a re-rendering of its parsed tool calls."""
 
 
 class ModelBackend(Protocol):

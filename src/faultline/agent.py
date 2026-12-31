@@ -82,6 +82,8 @@ def _assistant_message(resp: ModelResponse) -> dict[str, Any]:
             }
             for c in resp.tool_calls
         ]
+    if resp.raw is not None:
+        message["raw"] = resp.raw
     return message
 
 

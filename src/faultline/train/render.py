@@ -238,6 +238,10 @@ def render(
         content = (m.get("content") or "").strip()
         if role == "user" or (role == "system" and i != 0):
             sb.append(f"{IM_START}{role}\n{content}{IM_END}\n")
+        elif role == "assistant" and m.get("raw") is not None:
+            # The reply as generated (raw-completion rollouts): what the model saw and wrote.
+            head = f"{IM_START}assistant\n" + (EMPTY_THINK if think_before_assistant else "")
+            sb.append(head + m["raw"] + IM_END + "\n")
         elif role == "assistant":
             if "</think>" in content:  # Ollama strips tagged reasoning from past turns
                 content = content.split("</think>", 1)[1].lstrip("\n")

@@ -75,6 +75,8 @@ def to_chat_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ]
         if m["role"] == "tool":
             msg["tool_call_id"] = m.get("tool_call_id", "")
+        if m.get("raw") is not None:  # raw-completion rollouts: the reply as generated
+            msg["raw"] = m["raw"]
         out.append(msg)
     return out
 
