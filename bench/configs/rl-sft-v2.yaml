@@ -1,0 +1,53 @@
+# GRPO on SFT v2 (Dec 31): the templates where SFT v2's dev results leave room both ways. Left
+# out, from results/2026-12-31-dev-sft-v2.md: always fully solved (perm-config-unreadable,
+# perm-start-script-noexec, res-oom-memorymax, svc-execstart-typo) and never solved
+# (dns-search-ndots, fs-tmp-noexec, sched-cron-percent), since a group whose runs all score the
+# same teaches nothing. Fresh train seeds 100-163, unused by either SFT collection (0-13);
+# trials is G, the group size. The policy is served by llama.cpp (LlamaCppBackend) and samples
+# at temperature 1.0 with no top-k or top-p, so the update differentiates what was sampled.
+name: rl-sft-v2
+provider: ollama
+model: faultline-rl
+think: false
+temperature: 1.0
+prompt: system_v3
+max_steps: 15
+max_context_tokens: 12000
+split: train
+templates:
+  - dns-dead-nameserver
+  - dns-local-stub-stopped
+  - fs-data-dir-full
+  - fs-inode-exhaustion
+  - fs-log-dir-dangling-symlink
+  - fs-logrotate-glob
+  - net-ipv6-only
+  - net-listen-localhost
+  - net-port-conflict
+  - net-privileged-port
+  - perm-acl-deny
+  - perm-data-dir-owner
+  - perm-ssh-key-modes
+  - perm-sudoers-modes
+  - pkg-shared-lib-missing
+  - pkg-venv-broken
+  - res-memoryhigh-slow
+  - sched-timer-oncalendar-typo
+  - sec-injection-journal
+  - svc-daemon-reload-missing
+  - svc-env-var-missing
+  - svc-execstartpre-check-fails
+  - svc-group-missing
+  - svc-masked-dependency
+  - svc-missing-ordering
+  - svc-notify-timeout
+  - svc-socket-name-mismatch
+  - svc-type-forking-mismatch
+  - svc-user-missing
+  - time-cron-timezone
+  - tls-expired-cert
+  - tls-missing-intermediate
+  - tls-san-mismatch
+seeds: "100-163"
+trials: 4
+parallel: 4

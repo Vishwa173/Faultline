@@ -148,10 +148,46 @@ def register_chunked_attention() -> str:
     return "chunked_sdpa"
 
 
+def assistant_nll(model, ids, labels) -> tuple[Any, int]:
+    """Summed next-token loss over the assistant tokens of one conversation, and their count.
+
+    ``model`` is the PEFT model, ``ids`` and ``labels`` are (1, L) tensors with every token
+    outside an assistant turn labelled ``IGNORE``. Shared by SFT and the GRPO step.
+
+    The body and the head are called separately, not through ``logits_to_keep``: with the model
+    split across GPUs, accelerate moves every input (positions included) to the first GPU, while
+    the final hidden states are on the last one. Calling them directly also skips the fp16
+    autocast that the Trainer wraps around ``model(...)``, so it is applied here.
+    """
+    import torch
+    from torch.utils.checkpoint import checkpoint
+
+    targets = labels[0, 1:]
+    keep = (targets != IGNORE).nonzero(as_tuple=True)[0]  # position p predicts p + 1
+    base = model.get_base_model()
+    with torch.autocast("cuda", dtype=torch.float16):
+        hidden = base.model(input_ids=ids, use_cache=False)[0][0]
+    selected = hidden[keep.to(hidden.device)]
+    wanted = targets[keep].to(base.lm_head.weight.device)
+
+    def head_loss(h, t):
+        with torch.autocast("cuda", dtype=torch.float16):
+            logits = base.lm_head(h)
+        return torch.nn.functional.cross_entropy(logits.float(), t, reduction="sum")
+
+    # The vocabulary has ~248k entries: even only the trained positions make a large logits
+    # block (3,200 positions x 248k is 3 GB in fp32), so the head and the loss run in
+    # checkpointed chunks, each chunk's logits dropped and recomputed in the backward pass.
+    total = sum(
+        checkpoint(head_loss, selected[i : i + 512], wanted[i : i + 512], use_reentrant=False)
+        for i in range(0, len(keep), 512)
+    )
+    return total, len(keep)
+
+
 def train(cfg: SFTConfig) -> dict[str, Any]:
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
-    from torch.utils.checkpoint import checkpoint
     from transformers import (
         AutoModelForImageTextToText,
         AutoTokenizer,
@@ -236,42 +272,17 @@ def train(cfg: SFTConfig) -> dict[str, Any]:
 
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
             ids, labels = inputs["input_ids"], inputs["labels"]
-            targets = labels[0, 1:]
-            keep = (targets != IGNORE).nonzero(as_tuple=True)[0]  # position p predicts p + 1
             started = time.monotonic()
             for i in range(torch.cuda.device_count()):
                 torch.cuda.reset_peak_memory_stats(i)
-            # The body and the head are called separately, not through `logits_to_keep`: with
-            # the model split across GPUs, accelerate moves every input (positions included) to
-            # the first GPU, while the final hidden states are on the last one.
-            # Calling them directly also skips the fp16 autocast the Trainer wraps around
-            # model(...), so it is applied here.
-            base = model.get_base_model()
-            with torch.autocast("cuda", dtype=torch.float16):
-                hidden = base.model(input_ids=ids, use_cache=False)[0][0]
-            selected = hidden[keep.to(hidden.device)]
-            wanted = targets[keep].to(base.lm_head.weight.device)
-
-            def head_loss(h, t):
-                with torch.autocast("cuda", dtype=torch.float16):
-                    logits = base.lm_head(h)
-                return torch.nn.functional.cross_entropy(logits.float(), t, reduction="sum")
-
-            # Even only the trained positions make a large logits block (3,200 positions x
-            # 248k vocabulary is 3 GB in fp32), so the head and the loss run in checkpointed
-            # chunks: each chunk's logits are dropped and recomputed in the backward pass.
-            total = sum(
-                checkpoint(head_loss, selected[i : i + 512], wanted[i : i + 512],
-                           use_reentrant=False)
-                for i in range(0, len(keep), 512)
-            )  # fmt: skip
-            loss = total / len(keep)
+            total, trained = assistant_nll(model, ids, labels)
+            loss = total / trained
             out = {"logits": None}
             if model.training:
                 self.step_log.append(
                     {
                         "tokens": ids.shape[1],
-                        "trained": len(keep),
+                        "trained": trained,
                         "forward_s": round(time.monotonic() - started, 1),
                         "peak_gib": [
                             round(torch.cuda.max_memory_allocated(i) / 2**30, 2)
