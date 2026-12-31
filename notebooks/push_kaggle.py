@@ -1,4 +1,4 @@
-"""Push ``kaggle_bench.py`` or ``kaggle_train.py`` as a private Kaggle kernel on two T4s.
+"""Push ``kaggle_bench.py``, ``kaggle_train.py`` or ``kaggle_rl.py`` as a private Kaggle kernel.
 
     FAULTLINE_GYM_TOKEN=... python notebooks/push_kaggle.py --server https://x.trycloudflare.com \\
         bench/configs/dev-base-qwen4b.yaml bench/configs/dev-teacher-qwen35b.yaml
@@ -9,10 +9,15 @@
     FAULTLINE_GYM_TOKEN=... python notebooks/push_kaggle.py --server URL \\
         --gguf faultline-train bench/configs/dev-sft-qwen4b-v3.yaml
 
+    FAULTLINE_GYM_TOKEN=... python notebooks/push_kaggle.py --server URL \\
+        --rl bench/configs/rl-sft-v2.yaml [--plumbing] [--grpo '{"steps": 10}']
+
 With ``--train`` the SFT data is uploaded as a private dataset (a new version each push) and the
 kernel fine-tunes, builds the Ollama model, and runs the given configs (if any) as evaluations.
 With ``--gguf KERNEL`` a bench kernel instead serves the model that a finished training kernel
 left as output (``--model-name``), so evaluation can run in a session of its own.
+With ``--rl`` the kernel runs GRPO on the SFT adapter of ``--sft-kernel``'s output, its
+rollouts going through the Gym server, and leaves the RL model as a Q4_K_M GGUF.
 
 The kernel runs the commit at HEAD, which must be clean and pushed (the kernel clones it). The
 Gym token is written into the private kernel's source, because the Kaggle API cannot attach
@@ -88,14 +93,25 @@ def main() -> None:
     parser.add_argument("--model-name", default="faultline-sft", help="the Ollama model built")
     parser.add_argument("--sft", default="{}", help="JSON overrides for SFTConfig")
     parser.add_argument("--gguf", help="bench: serve --model-name from this kernel's output")
+    parser.add_argument("--rl", type=Path, help="GRPO on SFT v2 with this RL bench config")
+    parser.add_argument("--grpo", default="{}", help="with --rl: JSON overrides for GRPOConfig")
+    parser.add_argument("--plumbing", action="store_true", help="with --rl: 2 tiny steps only")
+    parser.add_argument(
+        "--sft-kernel",
+        default="faultline-train",
+        help="with --rl: the training kernel whose SFT adapter is the RL base",
+    )
     args = parser.parse_args()
-    slug = args.slug or ("faultline-train" if args.train else "faultline-bench")
+    if args.rl and (args.train or args.gguf or args.configs):
+        sys.exit("--rl runs on its own: no configs, --train or --gguf")
+    default_slug = "faultline-rl" if args.rl else "faultline-bench"
+    slug = args.slug or ("faultline-train" if args.train else default_slug)
 
     token = os.environ.get("FAULTLINE_GYM_TOKEN", "")
-    if args.configs and (not args.server or len(token) < 32):
+    if (args.configs or args.rl) and (not args.server or len(token) < 32):
         sys.exit("configs need --server and FAULTLINE_GYM_TOKEN set to the server's token")
-    if not args.train and not args.configs:
-        sys.exit("give configs to run, or --train DATA")
+    if not args.train and not args.configs and not args.rl:
+        sys.exit("give configs to run, --train DATA or --rl CONFIG")
     if args.gguf and args.train:
         sys.exit("--gguf is for a bench kernel; a training kernel builds its own model")
     if git("status", "--porcelain", "--untracked-files=no"):
@@ -113,7 +129,7 @@ def main() -> None:
         "repo": REPO_URL,
         "commit": commit,
         "server": args.server,
-        "token": token if args.configs else "",
+        "token": token if args.configs or args.rl else "",
         "runs": runs,
         "ollama": OLLAMA_VERSION,
         "context": CONTEXT,
@@ -134,8 +150,19 @@ def main() -> None:
             "model_name": args.model_name,
             "evals": runs,
         }
+    if args.rl:
+        kernels = [args.sft_kernel if "/" in args.sft_kernel else f"{user}/{args.sft_kernel}"]
+        params |= {
+            "bench": str(args.rl.resolve().relative_to(ROOT)),
+            "grpo": json.loads(args.grpo),
+            "plumbing": args.plumbing,
+            "base_model": "Qwen/Qwen3.5-4B",
+            "model_name": yaml.safe_load(args.rl.read_text())["model"],
+        }
     BUILD.mkdir(exist_ok=True)
-    template = "kaggle_train.py" if args.train else "kaggle_bench.py"
+    template = (
+        "kaggle_rl.py" if args.rl else ("kaggle_train.py" if args.train else "kaggle_bench.py")
+    )
     source = (HERE / template).read_text().replace("__PARAMS__", json.dumps(params))
     (BUILD / "run.py").write_text(source)
     (BUILD / "run.py").chmod(0o600)
@@ -155,6 +182,8 @@ def main() -> None:
     }
     (BUILD / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))
     what = f"train on {args.train}" if args.train else ", ".join(r["name"] for r in runs)
+    if args.rl:
+        what = f"GRPO with {args.rl}" + (" (plumbing)" if args.plumbing else "")
     print(f"pushing {meta['id']} at {commit[:12]}: {what}")
     subprocess.run(
         ["kaggle", "kernels", "push", "-p", str(BUILD), "--accelerator", "NvidiaTeslaT4"],
