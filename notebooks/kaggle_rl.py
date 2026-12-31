@@ -151,7 +151,9 @@ def main() -> None:
 
     t = time.monotonic()
     sh(f"git clone --quiet --depth 1 https://github.com/ggml-org/llama.cpp {LLAMA}")
-    flags = "-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF"
+    # NO_VMM: Kaggle's CUDA toolkit has no libcuda to link (CMake: CUDA::cuda_driver not
+    # found); without virtual memory management ggml needs only the runtime.
+    flags = "-DGGML_CUDA=ON -DGGML_CUDA_NO_VMM=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DLLAMA_CURL=OFF"
     flags += " -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF"
     sh(f"cmake -S {LLAMA} -B {LLAMA / 'build'} {flags} > /dev/null")
     sh(f"cmake --build {LLAMA / 'build'} --target llama-server llama-quantize -j 4 > /dev/null")
