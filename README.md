@@ -13,7 +13,7 @@ Faultline breaks a fresh systemd container in a known way, gives the agent only 
 | **Agent** | ReAct-style loop over five tools (`system_snapshot`, `run_command`, `search_logs`, `read_file`, `submit_diagnosis`), with a command allowlist, path policy and secret redaction |
 | **Faultline-Bench** | 58 parameterised fault templates across 10 categories, graded on root cause, verified fix and safety invariants |
 | **Faultline-Gym** | The scenarios served over HTTP, so models on remote GPUs can be evaluated and trained against local sandboxes |
-| **Faultline-4B** | Qwen3.5-4B, QLoRA fine-tuned on 328 verified runs of a 35B teacher ([`DATA_CARD.md`](DATA_CARD.md)) |
+| **Faultline-4B** | Qwen3.5-4B, QLoRA fine-tuned on 328 verified runs of a 35B teacher ([`DATA_CARD.md`](DATA_CARD.md)). GGUF and adapter on [Hugging Face](https://huggingface.co/vishwa173/Faultline-4B) |
 
 ## Results
 
@@ -49,6 +49,14 @@ ollama pull qwen3.5:4b
 uv run faultline diagnose --scenario svc-execstart-typo --seed 0   # one scenario
 uv run faultline bench bench/configs/dev-qwen4b.yaml               # a benchmark run
 uv run faultline report bench/configs/dev-qwen4b.yaml              # results table
+```
+
+To run Faultline-4B instead of the base model:
+
+```bash
+hf download vishwa173/Faultline-4B --local-dir faultline-4b
+ollama create faultline-4b -f faultline-4b/Modelfile
+uv run faultline diagnose --scenario svc-execstart-typo --seed 0 --model faultline-4b
 ```
 
 ## Remote evaluation
